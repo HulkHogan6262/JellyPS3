@@ -87,6 +87,8 @@ int main() {
   display.text_input = true;
   display.width = renderer.width();
   display.height = renderer.height();
+  display.picture_memory_size = FrameQueue::kFrameSize * FrameQueue::kMaxFrames;
+  display.picture_memory = renderer.picture_memory(display.picture_memory_size);
   display.video_memory_total = renderer.video_memory_total();
   display.video_memory_used = renderer.video_memory_used();
   {
@@ -119,8 +121,10 @@ int main() {
         wipe(&text);
       }
       app.update(g_xmb_open || g_keyboard.is_open() ? PadState() : pad, platform::time_us());
+      FrameQueue::Frame picture;
+      const bool playing = app.video_frame(&picture);
       app.draw(&list);
-      renderer.draw(list, App::kClearColor);
+      renderer.draw(list, playing ? 0 : App::kClearColor, playing ? &picture : nullptr);
       renderer.flip();
       if (!reported && app.storage_done()) {
         LOGI("ready");

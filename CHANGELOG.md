@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+- Video tab: Square plays a built-in 1080p clip full screen, paced by its time stamps, and counts
+  dropped pictures. No sound, and nothing from the server yet.
+- MPEG transport stream reader, the format Jellyfin sends when it converts a video.
+
 ## 0.4.0 (unreleased)
 
 - Video tab: decodes two clips, 720p and 1080p, with the console's H.264 decoder, compares every

@@ -5,16 +5,17 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "platform/platform.h"
-#include "player/h264.h"
+#include "player/ts_demux.h"
 #include "player/video_decoder.h"
 #include "utils/file.h"
 #include "utils/log.h"
 #include "utils/text.h"
 
-const VideoClip kVideoClips[2] = {{"test720.h264", 1280, 720, 31, 48, 0xF3D65758u},
-                                  {"test1080.h264", 1920, 1080, 41, 48, 0xAB85AFC2u}};
+const VideoClip kVideoClips[2] = {{"test720.ts", 1280, 720, 31, 48, 0x10FDE32Bu},
+                                  {"test1080.ts", 1920, 1080, 41, 48, 0x6541CCE6u}};
 
 namespace {
 class Counter : public VideoOutput {
@@ -59,16 +60,20 @@ class Counter : public VideoOutput {
   size_t size_;
 };
 
-uint32_t play(VideoDecoder* d, const std::string& stream, const std::atomic<bool>* cancel) {
-  const uint8_t* p = reinterpret_cast<const uint8_t*>(stream.data());
-  uint64_t pts = 0;
-  for (size_t left = stream.size(); left && !(cancel && *cancel);) {
-    const size_t n = h264_access_unit(p, left);
-    const uint32_t e = d->decode(p, n, pts);
+struct Units : public TsSink {
+  bool on_video(std::string* data, uint64_t) override {
+    units.push_back(std::string());
+    units.back().swap(*data);
+    return true;
+  }
+  bool on_audio(std::string*, uint64_t) override { return true; }
+  std::vector<std::string> units;
+};
+
+uint32_t play(VideoDecoder* d, const Units& u, const std::atomic<bool>* cancel) {
+  for (size_t i = 0; i < u.units.size() && !(cancel && *cancel); i++) {
+    const uint32_t e = d->decode(reinterpret_cast<const uint8_t*>(u.units[i].data()), u.units[i].size(), i * 3750);
     if (e) return e;
-    pts += 90000 / 24;
-    p += n;
-    left -= n;
   }
   return d->flush();
 }
@@ -83,6 +88,11 @@ void run_video_test(const VideoClip& clip, const std::atomic<bool>* cancel, Vide
     out->error = VideoReport::kNoClip;
     return;
   }
+  Units units;
+  TsDemuxer demuxer(&units);
+  demuxer.push(reinterpret_cast<const uint8_t*>(stream.data()), stream.size());
+  demuxer.finish();
+  std::string().swap(stream);
   const size_t size = ((clip.width + 15) & ~15) * ((clip.height + 15) & ~15) * 3 / 2;
   void* memory = memalign(128, size);
   if (!memory) {
@@ -98,7 +108,7 @@ void run_video_test(const VideoClip& clip, const std::atomic<bool>* cancel, Vide
     out->error = VideoReport::kDecode;
     // Once to compare every picture, which is slow, then twice against the clock.
     counter.check = true;
-    out->code = play(d.get(), stream, cancel);
+    out->code = play(d.get(), units, cancel);
     const bool all = counter.count == clip.pictures && !counter.too_big;
     out->exact = all && counter.checksum == clip.checksum;
     out->width = counter.width;
@@ -109,7 +119,7 @@ void run_video_test(const VideoClip& clip, const std::atomic<bool>* cancel, Vide
       counter.count = 0;
       counter.slowest = 0;
       const uint64_t start = platform::time_us();
-      for (int i = 0; i < 2 && !out->code; i++) out->code = play(d.get(), stream, cancel);
+      for (int i = 0; i < 2 && !out->code; i++) out->code = play(d.get(), units, cancel);
       if (!out->code && counter.count) {
         out->fps = counter.count * 1e6f / (counter.last - start);
         out->slowest_ms = counter.slowest / 1000.0f;

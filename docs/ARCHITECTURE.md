@@ -27,6 +27,10 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
   an `OnlineState` snapshot, copied under a lock once per frame. `JellyfinApi` is blocking and stateless.
 - **Video:** `VideoDecoder` (platform) takes access units cut by `h264_access_unit` and writes YUV 4:2:0
   pictures into buffers supplied by a `VideoOutput`, on the decoder's own thread.
+- **Playback:** `Player` reads and decodes on its thread: `TsDemuxer` -> `VideoDecoder` -> `FrameQueue`
+  (8 pictures in video memory, 25 MB). The main thread asks for the picture due at each refresh; a full
+  queue makes the decoder wait. A replaced picture stays untouched for two refreshes, because the RSX
+  may still be reading it. `video.fcg` converts to RGB (BT.709, studio levels only for now).
 - **Text input:** `App` asks through `take_text_request`; the platform shows its keyboard and answers
   with `text_entered`.
 - **Data shared with jobs:** `StorageReport` belongs to the job until `storage_state_` says it is

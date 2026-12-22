@@ -81,6 +81,7 @@ void App::stop() {
   if (!started_) return;
   started_ = false;
   LOGI("stopping");
+  player_.stop();
   video_cancel_ = true;
   video_queue_.stop();
   online_.stop();
@@ -173,6 +174,15 @@ void App::set_language(Language lang) {
 
 void App::update(const PadState& pad, uint64_t now) {
   input_.update(pad, now);
+  now_ = now;
+  if (player_.active()) {
+    if ((input_.pressed() & kCircle) || player_.finished(now)) {
+      player_.stop();
+      picture_ = false;
+      played_ = true;
+    }
+    return;
+  }
   const uint32_t nav = input_.navigated(), hit = input_.pressed();
   // On the controller tab the d-pad is being tested: only L1/R1 change tab.
   const uint32_t next = kR1 | (tab_ == kTabPad ? 0 : kRight);
@@ -189,6 +199,10 @@ void App::update(const PadState& pad, uint64_t now) {
     // Its own thread: decoding must not hold back the disk or the network.
     if (!video_queue_.push(job_video, this)) video_state_ = kVideoIdle;
   }
+
+  if ((hit & kSquare) && tab_ == kTabVideo && video_state_ != kVideoRunning && display_.picture_memory)
+    player_.start(std::string(platform::resource_dir()) + kVideoClips[1].name, kVideoClips[1].level, 10,
+                  display_.picture_memory, display_.picture_memory_size);
 
   net_ = online_.state();
   const bool idle = net_.activity == kActNone;
@@ -282,6 +296,7 @@ void App::draw_chrome(DrawList* l) {
       {t(kStrBtnTriangle), kStrHintLanguage, tab_ != kTabPad},
       {t(kStrBtnCross), kStrHintRetest, tab_ == kTabStorage},
       {t(kStrBtnCross), kStrHintVideo, tab_ == kTabVideo && video_state_ != kVideoRunning},
+      {t(kStrBtnSquare), kStrHintPlayClip, tab_ == kTabVideo && video_state_ != kVideoRunning && display_.picture_memory},
       {t(kStrBtnCross), kStrHintCheck, tab_ == kTabNetwork && !net_.server.empty()},
       {t(kStrBtnSquare), kStrHintServer, tab_ == kTabNetwork && display_.text_input},
       {t(kStrBtnCross), kStrHintQuick, account && !net_.signed_in},
@@ -400,6 +415,12 @@ void App::job_video(void* self) {
 void App::draw_video(DrawList* l) {
   const bool fr = lang_ == kFrench;
   float y = 212;
+  if (played_) {
+    const bool good = !player_.error() && player_.shown() && player_.dropped() * 100 <= player_.shown();
+    y = row(l, y, kStrPlayResult, player_.error() ? format("%s  (%08X)", t(kStrVidDecode), unsigned(player_.error()))
+              : format("%s : %d   %s : %d", t(kStrPlayShown), player_.shown(), t(kStrPlayDropped), player_.dropped()),
+            good ? kGood : kBad);
+  }
   if (video_state_ != kVideoDone) {
     l->text(kFontBody, kMarginX, y, t(video_state_ == kVideoRunning ? kStrVidRunning : kStrVidIntro), kMuted);
     return;
@@ -504,8 +525,20 @@ void App::draw_about(DrawList* l) {
   l->text(kFontSmall, kMarginX, 578, t(kStrAboutLegal), kMuted);
 }
 
+bool App::video_frame(FrameQueue::Frame* out) {
+  picture_ = player_.active() && player_.frame(now_, out);
+  return picture_;
+}
+
 void App::draw(DrawList* l) {
   l->clear();
+  if (player_.active()) {
+    l->round_rect(kMarginX, 640, 520, 44, 10, rgb(0x0B0A14, 0.75f));
+    l->text(kFontSmall, kMarginX + 18, 649,
+            picture_ ? format("%s : %d   %s : %d", t(kStrPlayShown), player_.shown(), t(kStrPlayDropped), player_.dropped())
+                     : std::string(t(kStrVidRunning)), kText);
+    return;
+  }
   draw_chrome(l);
   switch (tab_) {
     case kTabSystem: draw_system(l); break;

@@ -10,7 +10,7 @@
 #   make test-api(-ps3)  sign-in against a real Jellyfin server started in a container
 #   make test-tls-ps3  mbedTLS self-tests as a PS3 program, run in RPCS3
 #   make run-rpcs3  installs the package content in a private RPCS3 and starts it
-VERSION  := 0.4.0
+VERSION  := 0.5.0
 TITLE    := JellyPS3
 TITLE_ID := JFPS30001
 CONTENT_ID := UP0001-$(TITLE_ID)_00-0000000000000000
@@ -53,7 +53,7 @@ PS3_CXXFLAGS := $(CXXSTD) -O2 -mcpu=cell -mhard-float -fmodulo-sched -ffunction-
 PS3_LIBS := -L$(B)/deps/ps3/lib $(NET_LIBS) -L$(PSL1GHT)/ppu/lib -lnet -lnetctl -lvdec -lrsx -lgcm_sys -lio -lsysutil -lsysmodule -lsysfs -lrt -llv2 -lm
 PS3_LDFLAGS := -mhard-float -Wl,--gc-sections
 FONT_OBJ := $(B)/ps3/gen/NotoSans_Regular_ttf.o $(B)/ps3/gen/NotoSans_SemiBold_ttf.o
-SHADER_OBJ := $(B)/ps3/gen/ui_vpo.o $(B)/ps3/gen/ui_fpo.o
+SHADER_OBJ := $(B)/ps3/gen/ui_vpo.o $(B)/ps3/gen/ui_fpo.o $(B)/ps3/gen/video_fpo.o
 GEN_OBJ := $(FONT_OBJ) $(SHADER_OBJ)
 PS3_PLATFORM_OBJ := $(B)/ps3/src/platform/ps3/platform_ps3.o $(B)/ps3/src/platform/ps3/video_decoder.o
 PS3_OBJ := $(PS3_SRC:%.cpp=$(B)/ps3/%.o) $(B)/ps3/$(CJSON).o
@@ -103,7 +103,7 @@ PKG := $(B)/$(TITLE)-v$(VERSION).pkg
 PKG_ROOT := $(B)/pkg
 pkg: $(PKG)
 
-$(PKG): $(B)/ps3/JellyPS3.sprx.elf assets/sfo.xml.in assets/images/ICON0.PNG assets/images/PIC1.PNG assets/certificates/cacert.pem $(wildcard assets/video/*.h264)
+$(PKG): $(B)/ps3/JellyPS3.sprx.elf assets/sfo.xml.in assets/images/ICON0.PNG assets/images/PIC1.PNG assets/certificates/cacert.pem $(wildcard assets/video/*.ts)
 	rm -rf $(PKG_ROOT) && mkdir -p $(PKG_ROOT)/USRDIR
 	make_self_npdrm $< $(PKG_ROOT)/USRDIR/EBOOT.BIN $(CONTENT_ID) > /dev/null
 	sed 's/@VERSION@/$(SFO_VERSION)/' assets/sfo.xml.in > $(B)/sfo.xml
@@ -113,7 +113,7 @@ $(PKG): $(B)/ps3/JellyPS3.sprx.elf assets/sfo.xml.in assets/images/ICON0.PNG ass
 	cp assets/fonts/OFL.txt $(PKG_ROOT)/USRDIR/OFL.txt
 	cp THIRD_PARTY.md $(PKG_ROOT)/USRDIR/THIRD_PARTY.md
 	cp assets/certificates/cacert.pem $(PKG_ROOT)/USRDIR/cacert.pem
-	cp assets/video/*.h264 $(PKG_ROOT)/USRDIR/
+	cp assets/video/*.ts $(PKG_ROOT)/USRDIR/
 	pkg --contentid $(CONTENT_ID) $(PKG_ROOT)/ $@ > /dev/null
 	package_finalize $@
 	cd $(@D) && sha256sum $(@F) > $(@F).sha256

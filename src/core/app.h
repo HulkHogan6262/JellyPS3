@@ -7,6 +7,7 @@
 #include "config/config.h"
 #include "core/job_queue.h"
 #include "core/online.h"
+#include "player/player.h"
 #include "player/video_test.h"
 #include "core/storage.h"
 #include "input/input.h"
@@ -16,6 +17,8 @@
 struct DisplayInfo {
   uint32_t width = 0, height = 0;
   bool text_input = false;  // the platform can ask the user for text
+  void* picture_memory = nullptr;  // where the display can read decoded pictures; null: no video
+  size_t picture_memory_size = 0;
   uint32_t video_memory_total = 0, video_memory_used = 0;  // 0 when unknown
 };
 
@@ -35,6 +38,8 @@ class App {
   void start(const DisplayInfo& display);
   void update(const PadState& pad, uint64_t now_us);
   void draw(DrawList* list);
+  // The picture to draw behind the interface, if any. Once per screen refresh, after update().
+  bool video_frame(FrameQueue::Frame* out);
   void stop();  // saves and waits for the disk jobs
 
   // The platform polls this, shows its keyboard, and answers with text_entered().
@@ -96,6 +101,9 @@ class App {
   StorageReport storage_;    // owned by the job while kStorageRunning
   std::atomic<int> storage_state_;
   JobQueue video_queue_;
+  Player player_;
+  bool picture_ = false, played_ = false;  // a picture is on screen; a playback has ended
+  uint64_t now_ = 0;
   VideoReport video_[2];     // owned by the job while kVideoRunning
   std::atomic<int> video_state_{kVideoIdle};
   std::atomic<bool> video_cancel_{false};

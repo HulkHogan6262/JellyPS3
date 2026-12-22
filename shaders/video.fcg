@@ -1,0 +1,8 @@
+// YUV 4:2:0 in three textures to RGB, BT.709 with studio levels: what nearly every HD file uses.
+void main(float2 texcoord : TEXCOORD0, uniform sampler2D luma, uniform sampler2D cb,
+          uniform sampler2D cr, out float4 oColor : COLOR0) {
+  float y = 1.16438f * (tex2D(luma, texcoord).x - 0.06275f);
+  float u = tex2D(cb, texcoord).x - 0.50196f;
+  float v = tex2D(cr, texcoord).x - 0.50196f;
+  oColor = float4(y + 1.79274f * v, y - 0.21325f * u - 0.53291f * v, y + 2.11240f * u, 1.0f);
+}

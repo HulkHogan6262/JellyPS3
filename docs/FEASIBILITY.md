@@ -134,3 +134,8 @@ reports that 0.3.1 works, without detailing 12.
 Version 0.4.0, speeds reported (117 and 64); the other lines and fluidity were not:
 
 14. Video tab, Cross: note every value for 720p and 1080p, and whether the interface stays fluid.
+
+Version 0.5.0, not done yet:
+
+15. Video tab, Square: the 1080p clip plays for 20 s (it jumps back every 2 s, that is the clip);
+    movement regular, colours clean, no tearing. Note the pictures shown (480 at most) and dropped.

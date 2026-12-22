@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <vector>
 
-enum FontId { kFontSmall, kFontBody, kFontTitle, kFontHero, kFontCount };
+enum FontId { kFontSmall, kFontBody, kFontTitle, kFontHero, kFontSubtitle, kFontCount };
+
+bool font_covers(uint32_t code);  // false: drawn as a replacement sign
 
 struct Glyph {
   float x0, y0, x1, y1;  // quad relative to the pen, in layout units, y down

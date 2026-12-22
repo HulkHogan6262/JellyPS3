@@ -121,6 +121,15 @@ struct HttpClient::Tls {
   mbedtls_x509_crt chain;
 };
 
+struct HttpClient::Exchange {
+  HttpRequest request;
+  HttpResponse response;
+  Transfer transfer;
+  curl_slist* headers = nullptr;
+  char detail[CURL_ERROR_SIZE];
+  bool ready = false;  // false: refused before it started, `response` tells why
+};
+
 HttpClient::HttpClient()
     : curl_(nullptr), resolve_(nullptr), tls_(new Tls), ca_count_(0), extra_ca_(false),
       user_agent_(JELLYPS3_NAME "/" JELLYPS3_VERSION) {
@@ -128,6 +137,8 @@ HttpClient::HttpClient()
 }
 
 HttpClient::~HttpClient() {
+  abandon();
+  if (multi_) curl_multi_cleanup(multi_);
   if (curl_) {
     curl_easy_cleanup(curl_);
     curl_global_cleanup();
@@ -176,25 +187,72 @@ void HttpClient::add_resolve(const std::string& entry) {
   resolve_ = curl_slist_append(static_cast<curl_slist*>(resolve_), entry.c_str());
 }
 
-void HttpClient::perform(const HttpRequest& req, HttpResponse* res) {
-  *res = HttpResponse();
+void HttpClient::perform(const HttpRequest& request, HttpResponse* response) {
+  Exchange e;
+  e.request = request;
+  if (prepare(&e)) conclude(&e, curl_easy_perform(curl_));
+  *response = e.response;
+}
+
+void HttpClient::start(const HttpRequest& request) {
+  abandon();
+  background_ = new Exchange;
+  background_->request = request;
+  if (!multi_) multi_ = curl_multi_init();
+  if (!multi_ || !prepare(background_)) return;
+  if (curl_multi_add_handle(multi_, curl_) != CURLM_OK) conclude(background_, CURLE_FAILED_INIT);
+}
+
+bool HttpClient::poll(HttpResponse* response) {
+  if (!background_) return false;
+  if (background_->ready) {
+    int running = 0, left = 0;
+    const CURLMcode code = curl_multi_perform(multi_, &running);
+    const CURLMsg* m = curl_multi_info_read(multi_, &left);
+    const bool over = m && m->msg == CURLMSG_DONE;
+    if (!over && code == CURLM_OK) return false;
+    const CURLcode result = over ? m->data.result : CURLE_FAILED_INIT;  // `m` dies with the next call
+    curl_multi_remove_handle(multi_, curl_);
+    conclude(background_, result);
+  }
+  *response = background_->response;
+  delete background_;
+  background_ = nullptr;
+  return true;
+}
+
+void HttpClient::abandon() {
+  if (!background_) return;
+  if (background_->ready) {
+    curl_multi_remove_handle(multi_, curl_);
+    curl_easy_setopt(curl_, CURLOPT_ERRORBUFFER, nullptr);
+    curl_slist_free_all(background_->headers);
+  }
+  delete background_;
+  background_ = nullptr;
+}
+
+bool HttpClient::prepare(Exchange* e) {
+  const HttpRequest& req = e->request;
+  HttpResponse* res = &e->response;
   if (!curl_) {
     res->error = kHttpTls;
     res->detail = "TLS library not started";
-    return;
+    return false;
   }
   const bool https = url_is_https(req.url);
   if (!https && !req.allow_http) {
     res->error = kHttpInsecure;
     res->detail = "plain HTTP was not chosen";
-    return;
+    return false;
   }
 
   CURL* c = curl_;
   curl_easy_reset(c);  // options only: connections stay open for reuse
-  Transfer t = {&req, res, c, false, false};
-  char detail[CURL_ERROR_SIZE] = "";
-  curl_easy_setopt(c, CURLOPT_ERRORBUFFER, detail);
+  Transfer& t = e->transfer;
+  t = Transfer{&req, res, c, false, false};
+  e->detail[0] = 0;
+  curl_easy_setopt(c, CURLOPT_ERRORBUFFER, e->detail);
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(c, CURLOPT_URL, req.url.c_str());
   curl_easy_setopt(c, CURLOPT_USERAGENT, user_agent_.c_str());
@@ -230,7 +288,7 @@ void HttpClient::perform(const HttpRequest& req, HttpResponse* res) {
   curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, on_progress);
   curl_easy_setopt(c, CURLOPT_XFERINFODATA, &t);
 
-  curl_slist* headers = nullptr;
+  curl_slist*& headers = e->headers;
   for (size_t i = 0; i < req.headers.size(); i++) {
     ok = ok && clean(req.headers[i].first) && clean(req.headers[i].second);
     headers = curl_slist_append(headers, (req.headers[i].first + ": " + req.headers[i].second).c_str());
@@ -246,7 +304,18 @@ void HttpClient::perform(const HttpRequest& req, HttpResponse* res) {
     curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, req.method.c_str());
   curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
 
-  const CURLcode code = ok ? curl_easy_perform(c) : CURLE_BAD_FUNCTION_ARGUMENT;
+  e->ready = true;
+  if (!ok) conclude(e, CURLE_BAD_FUNCTION_ARGUMENT);
+  return ok;
+}
+
+void HttpClient::conclude(Exchange* e, int result) {
+  const CURLcode code = CURLcode(result);
+  const HttpRequest& req = e->request;
+  HttpResponse* res = &e->response;
+  const Transfer& t = e->transfer;
+  CURL* c = curl_;
+  e->ready = false;
   res->error = translate(code, t);
 
   long status = 0, connects = 0;
@@ -269,11 +338,12 @@ void HttpClient::perform(const HttpRequest& req, HttpResponse* res) {
   res->reused_connection = code == CURLE_OK && connects == 0;
   if (res->error != kHttpOk) {
     res->body.clear();
-    res->detail = detail[0] ? detail : curl_easy_strerror(code);
+    res->detail = e->detail[0] ? e->detail : curl_easy_strerror(code);
     if (t.insecure) res->detail = "refused to send a request without TLS";
     res->detail.erase(res->detail.find_last_not_of("\r\n ") + 1);
     LOGW("%s: error %d, %s", url_for_log(req.url).c_str(), int(res->error), res->detail.c_str());
   }
   curl_easy_setopt(c, CURLOPT_ERRORBUFFER, nullptr);
-  curl_slist_free_all(headers);
+  curl_slist_free_all(e->headers);
+  e->headers = nullptr;
 }

@@ -144,7 +144,18 @@
   X(ResumeAt, "Resume at", "Reprendre à") \
   X(HintResume, "Resume", "Reprendre") \
   X(HintPause, "Pause", "Pause") \
-  X(HintStop, "Stop", "Arrêter") \
+  X(HintStop, "Stop", "Stop") \
+  X(HintTracks, "Tracks", "Langues") \
+  X(HintChoose, "Choose", "Choisir") \
+  X(VidQuality, "Conversion quality", "Qualité des conversions") \
+  X(TracksAudio, "Audio", "Audio") \
+  X(TracksSubtitles, "Subtitles", "Sous-titres") \
+  X(TracksNone, "None", "Aucun") \
+  X(TracksConverted, "drawn by the server, slower", "incrustés par le serveur, plus lent") \
+  X(TracksQuality, "Quality", "Qualité") \
+  X(TracksLoading, "Subtitles are being fetched...", "Récupération des sous-titres...") \
+  X(TracksFailed, "Subtitles could not be fetched", "Sous-titres impossibles à récupérer") \
+  X(Quality720, "720p, quicker to start", "720p, démarre plus vite") \
   X(HintContinue, "Continue", "Continuer") \
   X(HintOpen, "Open", "Ouvrir") \
   X(HintBack, "Back", "Retour") \

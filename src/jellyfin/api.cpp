@@ -277,9 +277,27 @@ void read_details(const cJSON* i, MediaItem* m) {
   const cJSON* streams = child(source, "MediaStreams");
   for (const cJSON* s = streams ? streams->child : nullptr; s; s = s->next) {
     const std::string type = Json::text(s, "Type"), title = Json::text(s, "DisplayTitle");
-    if (type == "Video" && m->video.empty()) m->video = title;
+    const int index = child(s, "Index") ? int(Json::number(s, "Index")) : -1;
+    if (type == "Video" && m->video.empty()) {
+      m->video = title;
+      // The limits of stream(). A mistake is harmless: the server decides, this only tells what it will do.
+      const double fps = Json::number(s, "RealFrameRate") > 0 ? Json::number(s, "RealFrameRate") : Json::number(s, "AverageFrameRate");
+      const double rate = Json::number(s, "BitRate");
+      m->direct = Json::text(s, "Codec") == "h264" && Json::number(s, "BitDepth") <= 8 && Json::number(s, "Level") <= 41 &&
+                  Json::number(s, "Width") <= 1920 && Json::number(s, "Height") <= 1080 && Json::number(s, "RefFrames") <= 4 &&
+                  fps < 30.5 && rate > 0 && rate <= 10e6 && !cJSON_IsTrue(child(s, "IsInterlaced"));
+    }
+    const Track track = {index, title.empty() ? format("%d", index) : title, cJSON_IsTrue(child(s, "IsTextSubtitleStream")) != 0};
+    if (type == "Audio" && index >= 0) m->audios.push_back(track);
+    if (type == "Subtitle" && index >= 0) m->subtitles.push_back(track);
     if (type == "Audio" && (m->audio.empty() || int(Json::number(s, "Index")) == chosen)) m->audio = title;
   }
+  // Only what exists: a file may have changed since the server chose.
+  const int subtitle = child(source, "DefaultSubtitleStreamIndex") ? int(Json::number(source, "DefaultSubtitleStreamIndex")) : -1;
+  for (const Track& t : m->audios)
+    if (t.index == chosen || m->audio_index < 0) m->audio_index = t.index;
+  for (const Track& t : m->subtitles)
+    if (t.index == subtitle) m->subtitle_index = subtitle;
 }
 
 std::string escape(const std::string& s) {
@@ -383,7 +401,7 @@ ApiResult JellyfinApi::image(const Session& session, const ImageRef& image, int 
 }
 
 ApiResult JellyfinApi::stream(const Session& session, const std::string& item, const std::string& play_id, uint32_t start_ms,
-                              bool (*sink)(void*, const char*, size_t), void* arg) {
+                              const Choice& choice, bool (*sink)(void*, const char*, size_t), void* arg) {
   ApiResult result;
   if (session.server != server_ || !plain_token(item) || !plain_token(play_id)) {
     result.error = kApiSession;
@@ -396,8 +414,11 @@ ApiResult JellyfinApi::stream(const Session& session, const std::string& item, c
   HttpRequest q = request("/Videos/" + item + "/stream.ts?static=false&mediaSourceId=" + item + "&deviceId=" + device_id_ +
                           "&playSessionId=" + play_id +
                           "&videoCodec=h264&profile=high&level=41&maxRefFrames=4&maxVideoBitDepth=8"
-                          "&maxWidth=1920&maxHeight=1080&maxFramerate=30&videoBitRate=10000000&deInterlace=true"
+                          "&maxFramerate=30&deInterlace=true" +
+                          (choice.small ? "&maxWidth=1280&maxHeight=720&videoBitRate=5000000" : "&maxWidth=1920&maxHeight=1080&videoBitRate=10000000") +
                           "&audioCodec=aac&audioBitRate=384000&maxAudioChannels=6&audioSampleRate=48000&context=Streaming" +
+                          (choice.audio >= 0 ? format("&audioStreamIndex=%d", choice.audio) : std::string()) +
+                          (choice.burn >= 0 ? format("&subtitleStreamIndex=%d&subtitleMethod=Encode", choice.burn) : std::string()) +
                           (start_ms ? format("&copyTimestamps=true&startTimeTicks=%u0000", unsigned(start_ms)) : std::string()),
                           session.token);
   q.sink = sink;
@@ -417,8 +438,18 @@ void JellyfinApi::stop_stream(const Session& session, const std::string& play_id
   send(q, &r);
 }
 
+HttpRequest JellyfinApi::subtitles(const Session& session, const std::string& item, int index) const {
+  const bool ok = session.server == server_ && plain_token(item) && index >= 0;
+  HttpRequest q = request("/Videos/" + item + "/" + item + format("/Subtitles/%d/0/Stream.js", index), ok ? session.token : "");
+  if (!ok) q.url.clear();
+  q.cancel = nullptr;
+  q.max_response = 4 * 1024 * 1024;
+  q.timeout_ms = 10 * 60 * 1000;
+  return q;
+}
+
 ApiResult JellyfinApi::report(const Session& session, Report what, const std::string& item, const std::string& play_id,
-                              uint32_t position_ms, bool paused) {
+                              uint32_t position_ms, bool paused, int audio, int subtitle) {
   ApiResult result;
   if (session.server != server_ || !plain_token(item) || !plain_token(play_id)) {
     result.error = kApiSession;
@@ -428,8 +459,10 @@ ApiResult JellyfinApi::report(const Session& session, Report what, const std::st
   HttpRequest q = request(paths[what], session.token);
   q.method = "POST";
   q.content_type = "application/json";
-  q.body = "{\"ItemId\":\"" + item + "\",\"MediaSourceId\":\"" + item + "\",\"PlaySessionId\":\"" + play_id +
-           format("\",\"PositionTicks\":%u0000,\"CanSeek\":true,\"PlayMethod\":\"Transcode\",\"IsPaused\":", unsigned(position_ms)) +
+  // The server remembers the tracks too, and proposes them the next time.
+  const std::string tracks = audio >= 0 ? format("\"AudioStreamIndex\":%d,\"SubtitleStreamIndex\":%d,", audio, subtitle) : "";
+  q.body = "{" + tracks + "\"ItemId\":\"" + item + "\",\"MediaSourceId\":\"" + item + "\",\"PlaySessionId\":\"" + play_id +
+           format("\",\"PositionTicks\":%.0f,\"CanSeek\":true,\"PlayMethod\":\"Transcode\",\"IsPaused\":", position_ms * 1e4) +
            (paused ? "true}" : "false}");
   if (what == kStopped) q.cancel = nullptr;  // it follows a cancelled stream
   // The film is not received meanwhile: never longer than its reserve.

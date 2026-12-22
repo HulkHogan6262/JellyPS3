@@ -181,7 +181,7 @@ Version 0.9.0, reported as perfect and quick to load on the HEN console, without
     capture out of ten; stale pages of its texture cache are the likely cause, the player being unchanged.
 
 Version 0.9.1, reported as perfect on the HEN console, without details by item. Converted films take a
-little while to start again after a move: the server is slow. Not done: 37, watching to the end:
+little while to start again after a move: the server is slow. 37 was confirmed with 0.9.2:
 
 33. During a film, Cross: picture and sound stop at once; Cross again: both go on in step.
 34. Right a few times, then R1: the bar moves, the film follows. Note how long it takes to start again,
@@ -194,3 +194,12 @@ little while to start again after a move: the server is slow. Not done: 37, watc
 Version 0.9.2, not done yet:
 
 38. Home page: "Continue watching" and "Next up" show wide pictures, sharp, with the title below.
+
+Version 0.9.3, not done yet:
+
+39. During a film, Triangle: the languages of the film. Another audio track: the film goes on from the
+    same place in that language.
+40. Text subtitles (SUBRIP, ASS): note how long they take to appear the first time, then whether they are in
+    step, also after a move. The film must not stop meanwhile.
+41. Picture subtitles (PGSSUB, DVDSUB): the film starts again with them. RPCS3 checks used text only.
+42. A converted film in 1080p, then in 720p: note how long each takes to start.

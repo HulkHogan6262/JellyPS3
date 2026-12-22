@@ -69,6 +69,8 @@ void Online::job_start(void* self) {
 void Online::job_stop(void* self) {
   Online* o = static_cast<Online*>(self);
   if (!o->client_) return;
+  delete o->subtitler_;
+  o->subtitler_ = nullptr;
   delete o->reporter_;
   o->reporter_ = nullptr;
   delete o->client_;
@@ -123,7 +125,7 @@ void Online::give(MediaPage* page) {
   std::swap(pages_.back(), *page);
 }
 
-bool Online::play(const std::string& item, ByteQueue* out, uint32_t start_ms, bool again) {
+bool Online::play(const std::string& item, ByteQueue* out, uint32_t start_ms, bool again, const PlayOptions& options) {
   {
     platform::Lock lock(mutex_);
     if (state_.activity != kActNone || !session_.valid()) return false;
@@ -131,6 +133,8 @@ bool Online::play(const std::string& item, ByteQueue* out, uint32_t start_ms, bo
     stream_ = out;
     start_ms_ = start_ms;
     again_ = again;
+    options_ = options;
+    new_tracks_ = false;
   }
   position_ms_ = start_ms;
   paused_ = showing_ = again_next_ = false;
@@ -141,6 +145,25 @@ void Online::progress(uint32_t ms, bool paused) {
   position_ms_ = ms;
   paused_ = paused;
   showing_ = true;
+}
+
+bool Online::take_tracks(PlayTracks* out) {
+  platform::Lock lock(mutex_);
+  if (!new_tracks_) return false;
+  new_tracks_ = false;
+  *out = tracks_;
+  return true;
+}
+
+void Online::choose_subtitle(int index) { subtitle_ = wanted_ = index; }
+
+bool Online::take_subtitles(Subtitles* out) {
+  platform::Lock lock(mutex_);
+  if (!new_subtitles_) return false;
+  new_subtitles_ = false;
+  std::swap(*out, subtitles_);
+  subtitles_ = Subtitles();
+  return true;
 }
 
 void Online::stop_playing(bool again) {
@@ -502,7 +525,7 @@ void Online::report(int what, uint32_t position_ms) {
   JellyfinApi api(reporter_, playing_.session.server, device_id_, &cancel_);
   playing_.paused = paused_;
   playing_.last_us = platform::time_us();
-  const ApiResult r = api.report(playing_.session, JellyfinApi::Report(what), playing_.item, playing_.id, position_ms, playing_.paused);
+  const ApiResult r = api.report(playing_.session, JellyfinApi::Report(what), playing_.item, playing_.id, position_ms, playing_.paused, audio_, subtitle_);
   if (!r.ok() && !cancel_) LOGW("the server was not told where the playback is");
 }
 
@@ -511,20 +534,95 @@ void Online::report_if_due() {
   if (!playing_.told) {
     playing_.told = true;
     report(JellyfinApi::kStarted, position_ms_);
-  } else if (playing_.paused != paused_ || platform::time_us() - playing_.last_us > kReportUs) {
+  } else if (playing_.paused != paused_ || playing_.audio != audio_ || playing_.subtitle != subtitle_ || platform::time_us() - playing_.last_us > kReportUs) {
+    playing_.audio = audio_;
+    playing_.subtitle = subtitle_;
     report(JellyfinApi::kProgress, position_ms_);
   }
 }
 
+void Online::poll_subtitles() {
+  const int wanted = wanted_;
+  if (wanted != fetch_.index) {
+    if (subtitler_) subtitler_->abandon();
+    fetch_.index = wanted;
+    fetch_.tries = 0;
+    fetch_.next_us = 0;
+    fetch_.running = fetch_.done = false;
+  }
+  if (wanted < 0 || fetch_.done) return;
+  const uint64_t now = platform::time_us();
+  if (!fetch_.running) {
+    if (now < fetch_.next_us) return;
+    if (!subtitler_) {
+      subtitler_ = new HttpClient;
+      subtitler_->init(std::string(platform::resource_dir()) + "cacert.pem", data_path("config/ca.pem"));
+    }
+    JellyfinApi api(subtitler_, playing_.session.server, device_id_, nullptr);
+    subtitler_->start(api.subtitles(playing_.session, playing_.item, wanted));
+    fetch_.running = true;
+    return;
+  }
+  HttpResponse r;
+  if (!subtitler_->poll(&r)) return;
+  fetch_.running = false;
+  Subtitles s;
+  s.index = wanted;
+  s.failed = r.error != kHttpOk || r.status != 200 || !parse_subtitles(r.body, &s.cues);
+  LOGI("subtitles %d: http %d, status %d, %d cues, %u ms", wanted, int(r.error), r.status, int(s.cues.size()), unsigned(r.total_ms));
+  // A proxy gives up before a server that reads a large film to its end; the next request finds
+  // the work done, or further on.
+  if (s.failed && ++fetch_.tries < 6) {
+    fetch_.next_us = now + 5000000;
+    return;
+  }
+  fetch_.done = true;
+  platform::Lock lock(mutex_);
+  std::swap(subtitles_, s);
+  new_subtitles_ = true;
+}
+
+JellyfinApi::Choice Online::choose(const PlayOptions& o) {
+  PlayTracks t;
+  t.audios = film_.audios;
+  t.subtitles = film_.subtitles;
+  t.direct = film_.direct;
+  t.audio = audio_ = o.audio == PlayOptions::kServer ? film_.audio_index : o.audio;
+  t.subtitle = o.subtitle == PlayOptions::kServer ? film_.subtitle_index : o.subtitle;
+  const Track* s = t.find_subtitle(t.subtitle);
+  if (!s) t.subtitle = -1;
+  JellyfinApi::Choice c;
+  c.audio = t.audio;
+  if (s && (!s->text || o.burn)) c.burn = t.subtitle;
+  // Pictures the console decodes as they are cost the server nothing: they stay whole.
+  c.small = o.small && (!t.direct || c.burn >= 0);
+  subtitle_ = t.subtitle;
+  wanted_ = c.burn >= 0 ? -1 : t.subtitle;
+  if (c.burn >= 0) poll_subtitles();  // or the same ones, wanted again soon, would pass for fetched
+  platform::Lock lock(mutex_);
+  tracks_ = t;
+  new_tracks_ = true;
+  return c;
+}
+
+void Online::while_playing() {
+  report_if_due();
+  if (!cancel_) poll_subtitles();
+}
+
 void Online::run_play(JellyfinApi* api) {
   Playing p;
+  PlayOptions options;
   uint32_t start;
+  bool again;
   {
     platform::Lock lock(mutex_);
     p.session = session_;
     p.item = item_;
-    p.told = again_ && playing_.told;
+    again = again_;
+    p.told = again && playing_.told;
     start = start_ms_;
+    options = options_;
   }
   uint8_t id[16];
   ApiResult r;
@@ -532,7 +630,13 @@ void Online::run_play(JellyfinApi* api) {
   if (platform::random_bytes(id, sizeof id)) {
     for (size_t i = 0; i < sizeof id; i++) p.id += format("%02x", unsigned(id[i]));
     playing_ = p;
-    r = api->stream(p.session, p.item, p.id, start, on_stream, this);
+    if (!again || film_.id != p.item) {
+      film_ = MediaItem();
+      r = api->details(p.session, p.item, &film_);
+      wanted_ = -1;
+      poll_subtitles();  // forgets those of the film before
+    }
+    if (r.ok()) r = api->stream(p.session, p.item, p.id, start, choose(options), on_stream, this);
     stopped = cancel_;
     LOGI("stream: error %d, http %d, status %d", int(r.error), int(r.http), r.status);
   } else {
@@ -541,7 +645,7 @@ void Online::run_play(JellyfinApi* api) {
   stream_->end();
   // Received entirely, or cut, but what was received is still being watched.
   while ((r.ok() || playing_.received) && !cancel_) {
-    report_if_due();
+    while_playing();
     platform::sleep_us(50000);
   }
   // The server would go on converting for a while otherwise.
@@ -559,6 +663,8 @@ void Online::job_stopped(void* self) {
   // Not position_ms_: another film may have been chosen since.
   if (o->playing_.told && o->client_) o->report(JellyfinApi::kStopped, o->stopped_ms_);
   o->playing_ = Playing();
+  o->wanted_ = -1;
+  o->poll_subtitles();
 }
 
 bool Online::on_stream(void* self, const char* data, size_t size) {
@@ -569,7 +675,7 @@ bool Online::on_stream(void* self, const char* data, size_t size) {
     data += n;
     size -= n;
     if (size && !n) platform::sleep_us(10000);
-    o->report_if_due();
+    o->while_playing();
   }
   return !o->stream_->cancelled();
 }

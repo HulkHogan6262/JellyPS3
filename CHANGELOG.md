@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.3 (unreleased)
+
+- Triangle during a film: choice of the audio track and of the subtitles. The server remembers it.
+- Subtitles that are text are drawn by the console, sharp, without any conversion. They are fetched while
+  the film plays: finding them in a large file can take the server minutes the first time.
+- Subtitles that are pictures (Blu-ray, DVD), or in an alphabet the console's font does not have, are
+  drawn into the pictures by the server, which must then convert the film.
+- Quality of conversions, 1080p or 720p, in the Video settings and in the same list. Films the console
+  reads as they are stay whole.
+- The server refused the first report of a film started at 0:00.
+
 ## 0.9.2 (unreleased)
 
 - "Continue watching" and "Next up" show the 16:9 picture of the film or series, chosen as the web

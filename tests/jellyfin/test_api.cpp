@@ -199,7 +199,7 @@ TEST(api_streams) {
   for (int i = 0; i < 2; i++) {
     Units u;
     const std::string id(32, char('a' + i));
-    CHECK(api().stream(s, v[i].id, id, 0, demux, &u).ok());
+    CHECK(api().stream(s, v[i].id, id, 0, JellyfinApi::Choice(), demux, &u).ok());
     u.demuxer.finish();
     printf("  %s: %d pictures, %d sound packets\n", v[i].name.c_str(), u.video, u.audio);
     CHECK(u.video == 480 && u.audio > 20 && u.demuxer.errors() == 0);
@@ -210,15 +210,15 @@ TEST(api_streams) {
   for (int i = 0; i < 2; i++) {
     Units u;
     const std::string id(32, char('d' + i));
-    CHECK(api().stream(s, v[i].id, id, 15000, demux, &u).ok());
+    CHECK(api().stream(s, v[i].id, id, 15000, JellyfinApi::Choice(), demux, &u).ok());
     const int64_t at = (int64_t(u.first) - JellyfinApi::kStreamDelay) / 90;
     printf("  %s from 15 s: first picture at %d ms\n", v[i].name.c_str(), int(at));
     CHECK(std::abs(at - (i ? 10417 : 15000)) < 60);
     api().stop_stream(s, id);
   }
   Units u;
-  CHECK(!api().stream(s, "00000000000000000000000000000000", std::string(32, 'c'), 0, demux, &u).ok());
-  CHECK(!api().stream(s, "../../Users", std::string(32, 'c'), 0, demux, &u).ok());
+  CHECK(!api().stream(s, "00000000000000000000000000000000", std::string(32, 'c'), 0, JellyfinApi::Choice(), demux, &u).ok());
+  CHECK(!api().stream(s, "../../Users", std::string(32, 'c'), 0, JellyfinApi::Choice(), demux, &u).ok());
 }
 
 TEST(api_series_details_search) {
@@ -589,4 +589,75 @@ TEST(api_interface) {
   d.frame(0);
   CHECK(app.browser().depth() == 1);
   app.stop();
+}
+
+TEST(api_tracks) {
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  std::vector<MediaItem> v;
+  int total = 0;
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 4);
+  if (v.size() != 4) return;
+  MediaItem converted, film;
+  CHECK(api().details(s, v[0].id, &converted).ok() && !converted.direct && converted.subtitles.empty());
+  CHECK(api().details(s, v[2].id, &film).ok() && film.direct && film.audios.size() == 2 && film.subtitles.size() == 2);
+  if (film.audios.size() != 2 || film.subtitles.size() != 2) return;
+  // Zero is a number too.
+  CHECK(api().report(s, JellyfinApi::kStarted, film.id, std::string(32, 'a'), 0, false).status == 204);
+  CHECK(api().report(s, JellyfinApi::kStopped, film.id, std::string(32, 'a'), 0, false).status == 204);
+  CHECK(film.audio_index == 1 && film.audios[1].index == 2 && film.subtitles[0].text && film.subtitles[0].index == 3);
+  close_http();
+
+  static ByteQueue stream;
+  Online o;
+  CHECK(o.start(server(), kDevice));
+  settle(&o);
+  CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
+  PlayTracks t;
+  Subtitles subs;
+  const auto wait = [&](bool tracks) {
+    for (int i = 0; i < 1500; i++) {
+      if (tracks ? o.take_tracks(&t) : o.take_subtitles(&subs)) return true;
+      platform::sleep_us(10000);
+    }
+    return false;
+  };
+  // Subtitles chosen while the film is received, then others, then a jump.
+  stream.reset();
+  CHECK(o.play(film.id, &stream) && wait(true) && t.audio == 1 && t.subtitle == -1 && t.direct && t.audios.size() == 2);
+  o.choose_subtitle(3);
+  CHECK(wait(false) && !subs.failed && subs.index == 3 && subs.cues.size() == 210);
+  if (subs.cues.size() == 210) {
+    CHECK(subs.cues[100].start == 200000 && subs.cues[100].end == 201500 && drawable_part(subs.cues) == 1);
+    CHECK(subs.cues[0].text == "D\xC3\xA9j\xC3\xA0 l\xC3\xA0, l'\xC3\xA9t\xC3\xA9 & le c\xC5\x93ur\ndeuxi\xC3\xA8me ligne");
+  }
+  o.choose_subtitle(4);
+  CHECK(wait(false) && subs.index == 4 && subs.cues.size() == 210 && drawable_part(subs.cues) < 0.3f);
+  o.progress(100000, false);
+  platform::sleep_us(300000);
+  stream.cancel();
+  o.stop_playing(true);
+  settle(&o);
+  PlayOptions options;
+  options.audio = 2;
+  options.subtitle = 3;
+  options.small = true;
+  stream.reset();
+  CHECK(o.play(film.id, &stream, 100000, true, options) && wait(true) && t.audio == 2 && t.subtitle == 3);
+  CHECK(wait(false) && subs.index == 3 && !subs.failed);
+  o.progress(120000, false);
+  platform::sleep_us(300000);
+  stream.cancel();
+  o.stop_playing(false);
+  CHECK(settle(&o).playback.ok());
+  // The server remembers the choice.
+  stream.reset();
+  CHECK(o.play(film.id, &stream) && wait(true));
+  printf("  remembered: audio %d, subtitles %d\n", t.audio, t.subtitle);
+  CHECK(t.audio == 2 && t.subtitle == 3);
+  stream.cancel();
+  o.stop_playing(false);
+  CHECK(settle(&o).playback.ok());
+  CHECK(o.sign_out());
+  settle(&o);
 }

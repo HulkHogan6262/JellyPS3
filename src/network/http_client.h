@@ -62,6 +62,12 @@ class HttpClient {
   bool has_extra_ca() const { return extra_ca_; }
   void perform(const HttpRequest& request, HttpResponse* response);
 
+  // The same without waiting, one at a time and never with perform(): start(), then poll() from
+  // the same thread until it returns true. `sink` is not supported.
+  void start(const HttpRequest& request);
+  bool poll(HttpResponse* response);
+  void abandon();
+
   // Fixed name resolution for tests: "host:port:address".
   void add_resolve(const std::string& entry);
   void set_user_agent(const std::string& ua) { user_agent_ = ua; }
@@ -71,6 +77,11 @@ class HttpClient {
   HttpClient(const HttpClient&);
   HttpClient& operator=(const HttpClient&);
   struct Tls;
+  struct Exchange;
+  bool prepare(Exchange* e);
+  void conclude(Exchange* e, int code);
+  Exchange* background_ = nullptr;
+  void* multi_ = nullptr;
   void* curl_;
   void* resolve_;
   Tls* tls_;

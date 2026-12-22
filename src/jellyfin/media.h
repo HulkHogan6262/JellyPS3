@@ -22,6 +22,12 @@ struct ImageRef {
 
 enum MediaType { kMediaOther, kMediaLibrary, kMediaMovie, kMediaSeries, kMediaSeason, kMediaEpisode, kMediaVideo, kMediaFolder };
 
+struct Track {
+  int index;          // in the file, as the server counts
+  std::string title;
+  bool text;          // subtitles the console can draw; the others are pictures
+};
+
 struct MediaItem {
   MediaType type = kMediaOther;
   std::string id, name;
@@ -37,6 +43,9 @@ struct MediaItem {
   // Only in the answer to details(), except the first one, which episodes have too.
   std::string overview;
   std::string rating, age, genres, video, audio;
+  std::vector<Track> audios, subtitles;
+  int audio_index = -1, subtitle_index = -1;  // the server's choice for this user; -1: none
+  bool direct = false;                        // the console decodes the pictures as they are
 
   bool playable() const { return type == kMediaMovie || type == kMediaEpisode || type == kMediaVideo; }
 };

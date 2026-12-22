@@ -101,6 +101,20 @@ class App {
   void play_from(uint32_t ms);  // the film being watched
   void leave_film();
   void draw_film(DrawList* l);
+  void draw_subtitles(DrawList* l, float bottom);
+  struct TrackRow {
+    enum Kind { kTitle, kAudio, kSubtitle, kQuality } kind;
+    int value;
+    std::string text;
+    bool chosen;
+  };
+  std::vector<TrackRow> track_rows() const;
+  void open_tracks();
+  void update_tracks(uint32_t hit, uint32_t nav);
+  void choose_track(const TrackRow& row);
+  void draw_tracks(DrawList* l);
+  bool small_video() const { return config_.get_int("convert_height", 1080) == 720; }
+  void set_small_video(bool small);
   std::string playback_error() const;
   void end_playback();
 
@@ -139,6 +153,14 @@ class App {
     uint64_t seek_at = 0;       // when to go there
     uint64_t shown_until = 0;   // the bar at the bottom
     int retries = 0;
+    PlayOptions options;
+    PlayTracks tracks;
+    bool have_tracks = false;
+    Subtitles subtitles;        // text ones; `index` tells which, before they arrive too
+    bool fetching = false;
+    uint64_t failed_until = 0;  // the message about it
+    bool choosing = false;      // the list of tracks is open
+    int row = 0;
   } film_;
   bool watching_ = false;
   bool want_play_ = false;    // as soon as the network is free

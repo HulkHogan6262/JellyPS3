@@ -7,6 +7,7 @@
 #include "cache/image_loader.h"
 #include "core/job_queue.h"
 #include "jellyfin/api.h"
+#include "jellyfin/subtitles.h"
 #include "player/byte_queue.h"
 #include "tls/cipher_speed.h"
 
@@ -37,6 +38,31 @@ struct MediaPage {
   std::vector<MediaItem> items;  // kHome: libraries; kList: items; kSeries: seasons
   int total = 0;
   MediaItem item;                // kSeries, kDetails
+};
+
+// What the user wants to hear and read. The first values leave the choice to the server.
+struct PlayOptions {
+  static const int kServer = -2, kNone = -1;
+  int audio = kServer, subtitle = kServer;
+  bool burn = false;   // even subtitles that are text: the console has no letters for them
+  bool small = false;  // converted pictures are 720p at most
+};
+
+struct PlayTracks {
+  std::vector<Track> audios, subtitles;
+  int audio = -1, subtitle = -1;  // in use
+  bool direct = false;
+  const Track* find_subtitle(int index) const {
+    for (const Track& t : subtitles)
+      if (t.index == index) return &t;
+    return nullptr;
+  }
+};
+
+struct Subtitles {
+  int index = -1;
+  bool failed = false;
+  std::vector<Cue> cues;
 };
 
 struct OnlineState {
@@ -83,7 +109,11 @@ class Online : public ImageSource {
   // Fills `out` until the end of the video, then goes on telling the server where the playback
   // is, until stop_playing(). `out` must outlive the action. `again`: the same playback goes on
   // from another place, the server is not told of a new one.
-  bool play(const std::string& item, ByteQueue* out, uint32_t start_ms = 0, bool again = false);
+  bool play(const std::string& item, ByteQueue* out, uint32_t start_ms = 0, bool again = false,
+            const PlayOptions& options = PlayOptions());
+  bool take_tracks(PlayTracks* out);        // once after each play(), before the pictures
+  void choose_subtitle(int index);          // text ones, or -1: the film goes on meanwhile
+  bool take_subtitles(Subtitles* out);      // when they arrive, perhaps minutes later
   void progress(uint32_t ms, bool paused);  // each frame, once something is shown
   void stop_playing(bool again);            // `again`: play() follows
   void cancel();
@@ -113,6 +143,9 @@ class Online : public ImageSource {
   static void job_stopped(void* self);
   void report(int what, uint32_t position_ms);
   void report_if_due();
+  void poll_subtitles();
+  void while_playing();
+  JellyfinApi::Choice choose(const PlayOptions& options);
   static bool on_stream(void* self, const char* data, size_t size);
   void adopt(const Session& session);
   void forget_session();  // network thread
@@ -122,11 +155,22 @@ class Online : public ImageSource {
   // Network thread, during a playback: `client_` is busy with the film, so the reports have
   // their own connection. Both work in turn on the same thread.
   HttpClient* reporter_ = nullptr;
+  // The subtitles too, as finding them may take the server minutes.
+  HttpClient* subtitler_ = nullptr;
+  struct {
+    int index = -1, tries = 0;
+    bool running = false, done = false;
+    uint64_t next_us = 0;
+  } fetch_;
+  std::atomic<int> subtitle_{-1}, wanted_{-1};  // in use; to fetch as text
+  MediaItem film_;             // network thread: what is played
+  int audio_ = -1;
   struct Playing {
     Session session;
     std::string item, id;
     bool told = false, paused = false, received = false;
     uint64_t last_us = 0;
+    int audio = -3, subtitle = -3;  // last told in a progress report, the only one the server remembers
   } playing_;
   std::atomic<uint32_t> position_ms_{0}, stopped_ms_{0};
   std::atomic<bool> paused_{false}, showing_{false}, again_next_{false};
@@ -150,5 +194,9 @@ class Online : public ImageSource {
   std::string item_;
   uint32_t start_ms_ = 0;
   bool again_ = false;
+  PlayOptions options_;
+  PlayTracks tracks_;
+  Subtitles subtitles_;
+  bool new_tracks_ = false, new_subtitles_ = false;
   ByteQueue* stream_ = nullptr;
 };

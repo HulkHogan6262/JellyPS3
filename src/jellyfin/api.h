@@ -69,15 +69,22 @@ class JellyfinApi {
   // Lasts as long as the playback. `sink` as in HttpRequest.
   // From `start_ms` on, or up to several seconds before when the pictures are sent as they are:
   // the server can only cut at a key picture. Time stamps are those of the film plus kStreamDelay.
+  struct Choice {
+    int audio = -1;      // track; -1: the server chooses
+    int burn = -1;       // subtitles to draw into the pictures, which are then converted; -1: none
+    bool small = false;  // 720p at most
+  };
   static const uint32_t kStreamDelay = 1400 * 90;  // 90 kHz; ffmpeg's transport streams all begin there
-  ApiResult stream(const Session& session, const std::string& item, const std::string& play_id, uint32_t start_ms,
+  ApiResult stream(const Session& session, const std::string& item, const std::string& play_id, uint32_t start_ms, const Choice& choice,
                    bool (*sink)(void*, const char*, size_t), void* arg);
   // Tells the server to stop converting. Ignores `cancel`: it follows a cancelled stream.
   void stop_stream(const Session& session, const std::string& play_id);
   // Where the playback is, for the server to offer resuming it anywhere.
   enum Report { kStarted, kProgress, kStopped };
   ApiResult report(const Session& session, Report what, const std::string& item, const std::string& play_id,
-                   uint32_t position_ms, bool paused);
+                   uint32_t position_ms, bool paused, int audio = -1, int subtitle = -1);
+  // For HttpClient::start(): the server may have to read the whole film to find them.
+  HttpRequest subtitles(const Session& session, const std::string& item, int index) const;
   // Downloads random bytes; the rate excludes the time before the first one.
   ApiResult measure_speed(const Session& session, uint32_t bytes, float* mb_per_s);
 

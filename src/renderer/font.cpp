@@ -17,7 +17,7 @@
 
 namespace {
 struct Face { bool semibold; float size; };
-const Face kFaces[kFontCount] = {{false, 20}, {false, 25}, {true, 32}, {true, 60}};
+const Face kFaces[kFontCount] = {{false, 20}, {false, 25}, {true, 32}, {true, 60}, {true, 38}};
 
 const int kReservedRows = 2 * FontAtlas::kDiscRadius + 4;
 
@@ -34,6 +34,8 @@ int slot(uint32_t code) {
   return kGlyphCount - 1;  // U+FFFD
 }
 }  // namespace
+
+bool font_covers(uint32_t code) { return slot(code) != kGlyphCount - 1; }
 
 bool FontAtlas::build(const uint8_t* regular, const uint8_t* semibold, float scale) {
   static const int sizes[][2] = {{512, 512}, {1024, 512}, {1024, 1024}, {2048, 1024}, {2048, 2048}};

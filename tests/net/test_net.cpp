@@ -210,3 +210,47 @@ TEST(net_body_to_sink) {
   client().perform(q, &r);
   CHECK(r.error == kHttpProtocol);
 }
+
+// The same rules for an exchange that goes on while something else is done.
+static HttpResponse get_meanwhile(const std::string& u, uint32_t timeout_ms = 8000) {
+  HttpRequest q;
+  q.url = u;
+  q.timeout_ms = timeout_ms;
+  q.headers.push_back(std::make_pair("Authorization", "SECRET"));
+  HttpResponse r;
+  client().start(q);
+  for (int i = 0; i < 2000; i++) {
+    if (client().poll(&r)) return r;
+    platform::sleep_us(5000);
+  }
+  CHECK(false);
+  client().abandon();
+  return r;
+}
+TEST(net_without_waiting) {
+  HttpResponse r = get_meanwhile(url("tls13", "/hello"));
+  CHECK(r.error == kHttpOk && r.status == 200 && r.body == "hello" && r.tls_version == "TLSv1.3");
+  const char* bad[] = {"wronghost", "expired", "future", "untrusted", "weak"};
+  for (const char* b : bad) {
+    r = get_meanwhile(url(b, "/hello"));
+    CHECK(r.error == kHttpCertificate && r.body.empty() && r.status == 0);
+  }
+  CHECK(get_meanwhile(url("tls10", "/hello")).error == kHttpTls);
+  CHECK(get_meanwhile(url("http", "/hello", "http")).error == kHttpInsecure);
+  CHECK(get_meanwhile(url("good", "/redirect-http")).error == kHttpInsecure);
+  CHECK(get_meanwhile("").error == kHttpInsecure);
+  r = get_meanwhile(url("good", "/redirect-host"));
+  CHECK(r.error == kHttpOk && has(r, "User-Agent") && !has(r, "SECRET"));
+  CHECK(has(get_meanwhile(url("good", "/echo")), "SECRET"));
+  CHECK(get_meanwhile(url("good", "/slow"), 700).error == kHttpTimeout);
+  // Given up in the middle: the client works again at once.
+  HttpRequest q;
+  q.url = url("good", "/slow");
+  client().start(q);
+  for (int i = 0; i < 20; i++) {
+    CHECK(!client().poll(&r));
+    platform::sleep_us(5000);
+  }
+  client().abandon();
+  CHECK(!client().poll(&r) && get(url("good", "/hello")).body == "hello");
+}

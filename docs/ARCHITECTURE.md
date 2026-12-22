@@ -60,6 +60,9 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
   pictures it can only start at the key picture before, up to several seconds early; with
   `copyTimestamps` the time stamps tell where (film time plus 1.4 s, ffmpeg's constant). The player
   decodes what comes before the place asked without showing it.
+- **Subtitles:** text ones are fetched whole by `HttpClient::start/poll`, moved forward from the stream's
+  callback like the reports, and drawn by `App`. A failed request is repeated, as a proxy may give up before
+  the server has read the film. The others are burnt in by the server (`subtitleMethod=Encode`).
 - **Position reports:** sent by the network thread from the stream's own callback, on a second
   connection, since no other thread may use mbedTLS. Three seconds at most, less than what is buffered.
 - **Playback from the server:** the network thread writes to `ByteQueue` (16 MB), the player's thread

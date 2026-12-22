@@ -233,6 +233,7 @@ void App::update(const PadState& pad, uint64_t now) {
         film_.length_ms = browser_.play_length() * 1000;
         film_.start_ms = film_.position_ms = browser_.play_start() * 1000;
         film_.shown_until = now + kBarUs;
+        film_.options.small = small_video();
         watching_ = want_play_ = true;
         if (net_.activity != kActNone) online_.cancel();
         try_play();
@@ -266,7 +267,7 @@ void App::update(const PadState& pad, uint64_t now) {
 void App::update_settings(uint32_t hit, uint32_t nav) {
   // On the controller tab the d-pad is being tested: only L1/R1 change tab.
   // Left and right change the tab too, except where they have another use.
-  const bool taken = tab_ == kTabPad || tab_ == kTabStorage;
+  const bool taken = tab_ == kTabPad || tab_ == kTabStorage || tab_ == kTabVideo;
   const uint32_t next = kR1 | (taken ? 0 : kRight), prev = kL1 | (taken ? 0 : kLeft);
   const Tab before = tab_;
   if (nav & next) tab_ = Tab((tab_ + 1) % kTabCount);
@@ -289,6 +290,7 @@ void App::update_settings(uint32_t hit, uint32_t nav) {
 
   const bool idle = net_.activity == kActNone;
   const uint32_t moves = tab_ == before ? nav : 0;  // not twice the same press
+  if (tab_ == kTabVideo && (moves & (kLeft | kRight))) set_small_video(!small_video());
   if (tab_ == kTabStorage) {
     if (hit & kSquare) clear_cache();
     const int n = sizeof kCacheSizes / sizeof *kCacheSizes, now_mb = int(cache_limit() >> 20);
@@ -370,6 +372,7 @@ void App::draw_chrome(DrawList* l) {
       {t(kStrBtnCross), t(kStrHintRetest), tab_ == kTabStorage},
       {t(kStrBtnSquare), t(kStrHintClear), tab_ == kTabStorage},
       {t(kStrBtnArrows), t(kStrHintSize), tab_ == kTabStorage},
+      {t(kStrBtnArrows), t(kStrTracksQuality), tab_ == kTabVideo},
       {t(kStrBtnCross), t(kStrHintVideo), tab_ == kTabVideo && video_state_ != kVideoRunning},
       {t(kStrBtnSquare), t(kStrHintPlayClip), tab_ == kTabVideo && video_state_ != kVideoRunning && display_.picture_memory},
       {t(kStrBtnCross), t(kStrHintCheck), tab_ == kTabNetwork && !net_.server.empty()},
@@ -484,6 +487,7 @@ void App::job_video(void* self) {
 void App::draw_video(DrawList* l) {
   const bool fr = lang_ == kFrench;
   float y = 212;
+  y = row(l, y, kStrVidQuality, small_video() ? t(kStrQuality720) : "1080p", kText);
   if (played_) {
     const bool good = !player_.error() && player_.shown() && player_.dropped() * 100 <= player_.shown() &&
                       player_.has_sound() && !player_.sound_gaps();
@@ -505,7 +509,7 @@ void App::draw_video(DrawList* l) {
     }
     // 30 pictures a second is what most films and series need, with a margin.
     y = row(l, y, names[i], format("%.0f ", double(r.fps)) + t(kStrVidFps) + format("  (%s %.0f ms)", t(kStrVidSlowest), double(r.slowest_ms)), r.fps >= 30 ? kGood : kBad);
-    y = row(l, y, kStrVidExact, t(r.exact ? kStrVidExactYes : kStrVidExactNo), r.exact ? kGood : kBad);
+    if (!r.exact) y = row(l, y, kStrVidExact, t(kStrVidExactNo), kBad);
     y = row(l, y, kStrVidMemory, format_bytes(r.memory, fr) + "  /  " + format_bytes(r.memory_left, fr), kText) + 8;
   }
 }
@@ -584,7 +588,7 @@ void App::draw_pad(DrawList* l) {
 void App::try_play() {
   if (net_.activity != kActNone) return;  // what was running is being cancelled
   stream_.reset();
-  if (!online_.play(film_.id, &stream_, film_.start_ms, film_.again)) return;
+  if (!online_.play(film_.id, &stream_, film_.start_ms, film_.again, film_.options)) return;
   want_play_ = false;
   // Level 4.1 is the most stream() asks for.
   streaming_ = player_.start(&stream_, 41, display_.picture_memory, display_.picture_memory_size, film_.start_ms,
@@ -616,7 +620,106 @@ void App::leave_film() {
   browser_.watched(film_.position_ms / 1000);
 }
 
+void App::set_small_video(bool small) {
+  config_.set_int("convert_height", small ? 720 : 1080);
+  save();
+}
+
+std::vector<App::TrackRow> App::track_rows() const {
+  std::vector<TrackRow> rows;
+  const PlayTracks& have = film_.tracks;
+  if (!have.audios.empty()) rows.push_back({TrackRow::kTitle, 0, t(kStrTracksAudio), false});
+  for (const Track& a : have.audios) rows.push_back({TrackRow::kAudio, a.index, a.title, a.index == have.audio});
+  if (!have.subtitles.empty()) {
+    rows.push_back({TrackRow::kTitle, 0, t(kStrTracksSubtitles), false});
+    rows.push_back({TrackRow::kSubtitle, -1, t(kStrTracksNone), have.subtitle < 0});
+  }
+  for (const Track& s : have.subtitles)
+    rows.push_back({TrackRow::kSubtitle, s.index, s.text ? s.title : s.title + "  (" + t(kStrTracksConverted) + ")", s.index == have.subtitle});
+  const Track* s = have.find_subtitle(have.subtitle);
+  if (!have.direct || (s && (!s->text || film_.options.burn))) {  // or nothing would change
+    rows.push_back({TrackRow::kTitle, 0, t(kStrTracksQuality), false});
+    rows.push_back({TrackRow::kQuality, 0, "1080p", !film_.options.small});
+    rows.push_back({TrackRow::kQuality, 1, t(kStrQuality720), film_.options.small});
+  }
+  return rows;
+}
+
+void App::open_tracks() {
+  const std::vector<TrackRow> rows = track_rows();
+  if (rows.empty()) return;
+  film_.choosing = true;
+  film_.seeking = false;
+  film_.row = 1;  // below the first title
+}
+
+void App::update_tracks(uint32_t hit, uint32_t nav) {
+  const std::vector<TrackRow> rows = track_rows();
+  const int n = int(rows.size()), step = (nav & kDown ? 1 : 0) - (nav & kUp ? 1 : 0);
+  int to = film_.row + step;
+  while (step && to >= 0 && to < n && rows[to].kind == TrackRow::kTitle) to += step;
+  if (to >= 0 && to < n) film_.row = to;
+  if (film_.row >= n || (hit & (kCircle | kTriangle))) {
+    film_.choosing = false;
+  } else if (hit & kCross) {
+    film_.choosing = false;
+    if (!rows[film_.row].chosen) choose_track(rows[film_.row]);
+  }
+}
+
+void App::choose_track(const TrackRow& row) {
+  const Track* before = film_.tracks.find_subtitle(film_.tracks.subtitle);
+  const bool burnt = before && (!before->text || film_.options.burn);
+  bool restart = true;
+  if (row.kind == TrackRow::kAudio) {
+    film_.options.audio = film_.tracks.audio = row.value;
+  } else if (row.kind == TrackRow::kSubtitle) {
+    const Track* s = film_.tracks.find_subtitle(row.value);
+    film_.options.subtitle = film_.tracks.subtitle = row.value;
+    film_.options.burn = false;
+    film_.subtitles = Subtitles();
+    film_.subtitles.index = s && s->text ? row.value : -1;
+    film_.fetching = s && s->text;
+    film_.failed_until = 0;
+    restart = burnt || (s && !s->text);
+    if (!restart) online_.choose_subtitle(row.value);
+  } else {
+    film_.options.small = row.value != 0;
+    set_small_video(film_.options.small);
+  }
+  if (restart) play_from(film_.position_ms);
+}
+
 void App::update_film(uint32_t hit, uint32_t nav) {
+  if (online_.take_tracks(&film_.tracks)) {
+    film_.have_tracks = true;
+    film_.options.audio = film_.tracks.audio >= 0 ? film_.tracks.audio : int(PlayOptions::kServer);
+    film_.options.subtitle = film_.tracks.subtitle;
+    const Track* s = film_.tracks.find_subtitle(film_.tracks.subtitle);
+    const int text = s && s->text && !film_.options.burn ? s->index : -1;
+    if (text != film_.subtitles.index) {
+      film_.subtitles = Subtitles();
+      film_.subtitles.index = text;
+      film_.fetching = text >= 0;
+    }
+  }
+  Subtitles arrived;
+  if (online_.take_subtitles(&arrived) && arrived.index == film_.subtitles.index) {
+    film_.fetching = false;
+    std::swap(film_.subtitles, arrived);
+    if (film_.subtitles.failed) {
+      film_.failed_until = now_ + 2 * kBarUs;
+    } else if (drawable_part(film_.subtitles.cues) < 0.8f) {
+      // Another alphabet: only the server has the letters.
+      film_.options.burn = true;
+      film_.subtitles = Subtitles();
+      play_from(film_.position_ms);
+    }
+  }
+  if (film_.choosing && net_.signed_in) {
+    update_tracks(hit, nav);
+    hit = nav = 0;  // the film goes on behind the list
+  }
   if ((hit & kCircle) || !net_.signed_in) {
     leave_film();
     return;
@@ -627,6 +730,7 @@ void App::update_film(uint32_t hit, uint32_t nav) {
     if (film_.position_ms > film_.start_ms + 60000) film_.retries = 0;
   }
   if (hit) film_.shown_until = now_ + kBarUs;
+  if ((hit & kTriangle) && film_.have_tracks) open_tracks();
 
   static const struct { uint32_t button; int seconds; } moves[] = {{kLeft, -10}, {kRight, 10}, {kL1, -60}, {kR1, 60}, {kL2, -300}, {kR2, 300}};
   for (const auto& m : moves) {
@@ -698,14 +802,77 @@ void App::draw(DrawList* l) {
   images_.end_frame();
 }
 
+void App::draw_subtitles(DrawList* l, float bottom) {
+  const FontId font = kFontSubtitle;
+  const float line = l->line_height(font) * 0.95f;
+  std::vector<std::string> low, high;
+  int shown = 0;
+  for (const Cue& c : film_.subtitles.cues) {
+    if (c.start > film_.position_ms) break;
+    if (c.end <= film_.position_ms || shown == 4) continue;
+    shown++;
+    for (size_t at = 0; at <= c.text.size();) {
+      const size_t end = std::min(c.text.find('\n', at), c.text.size());
+      for (const std::string& s : l->wrap(font, c.text.substr(at, end - at), kLayoutW - 2 * kMarginX, 3)) (c.top ? high : low).push_back(s);
+      at = end + 1;
+    }
+  }
+  const auto draw = [&](const std::vector<std::string>& lines, float y) {
+    static const float around[][2] = {{-2, 0}, {2, 0}, {0, -2}, {0, 2}, {-1.5f, -1.5f}, {1.5f, -1.5f}, {-1.5f, 1.5f}, {1.5f, 1.5f}};
+    for (const std::string& s : lines) {
+      for (const auto& d : around) l->text(font, kLayoutW / 2 + d[0], y + d[1], s, rgb(0x000000, 0.9f), kAlignCenter);
+      l->text(font, kLayoutW / 2, y, s, rgb(0xFFFFFF), kAlignCenter);
+      y += line;
+    }
+  };
+  draw(high, kMarginY);
+  draw(low, bottom - line * low.size());
+}
+
+void App::draw_tracks(DrawList* l) {
+  const std::vector<TrackRow> rows = track_rows();
+  const float w = 620, x = kLayoutW - w, step = 44, top = kMarginY + 10, room = kHintY - 20 - top;
+  l->rect(x, 0, w, kLayoutH, rgb(0x0B0A14, 0.92f));
+  // The chosen row stays in the middle of a long list.
+  const float all = rows.size() * step;
+  const float scroll = std::max(0.0f, std::min(film_.row * step - room / 2, all - room));
+  l->clip(x, top, kLayoutW, top + room);
+  for (size_t i = 0; i < rows.size(); i++) {
+    const TrackRow& r = rows[i];
+    const float y = top + i * step - scroll;
+    if (y + step < top || y > top + room) continue;
+    if (r.kind == TrackRow::kTitle) {
+      l->text(kFontSmall, x + 28, y + 12, r.text, kViolet);
+      continue;
+    }
+    if (int(i) == film_.row) l->round_rect(x + 16, y + 1, w - 16 - kMarginX + 24, step - 4, 9, kAccent);
+    if (r.chosen) l->disc(x + 40, y + step / 2 - 1, 6, kGood);
+    l->text(kFontBody, x + 60, y + 3, l->fit(kFontBody, r.text, w - 60 - kMarginX), r.chosen || int(i) == film_.row ? kText : kMuted);
+  }
+  l->no_clip();
+  float at = x + 28;
+  const Hint hints[] = {{t(kStrBtnCross), t(kStrHintChoose), true}, {t(kStrBtnCircle), t(kStrHintBack), true}};
+  for (const Hint& h : hints) {
+    at += l->text(kFontSmall, at, kHintY + 2, h.key, kText) + 10;
+    at += l->text(kFontSmall, at, kHintY + 2, h.what, kMuted) + 30;
+  }
+}
+
 void App::draw_film(DrawList* l) {
   const bool loading = want_play_ || player_.waiting(), paused = player_.active() && player_.paused();
-  if (!loading && !paused && !film_.seeking && now_ >= film_.shown_until) return;
+  const bool bar = loading || paused || film_.seeking || now_ < film_.shown_until;
   if (!picture_) draw_background(l);
+  if (picture_ && !film_.seeking) draw_subtitles(l, film_.choosing || !bar ? kLayoutH - kMarginY - 6 : 520);
+  if (film_.choosing) {
+    draw_tracks(l);
+    return;
+  }
+  if (now_ < film_.failed_until) l->text(kFontBody, kLayoutW / 2, kMarginY, t(kStrTracksFailed), kBad, kAlignCenter);
+  if (!bar) return;
   l->gradient_v(0, 470, kLayoutW, kLayoutH - 470, rgb(0x080B18, 0), rgb(0x080B18, 0.95f));
   const float y = 590, w = kLayoutW - 2 * kMarginX;
-  const std::string state = film_.seeking ? "" : loading ? t(kStrPlayWait) : "";
-  l->text(kFontTitle, kMarginX, 530, l->fit(kFontTitle, film_.name, w - 260), kText);
+  const std::string state = film_.seeking ? "" : loading ? t(kStrPlayWait) : film_.fetching ? t(kStrTracksLoading) : "";
+  l->text(kFontTitle, kMarginX, 530, l->fit(kFontTitle, film_.name, w - (state.empty() ? 0 : l->text_width(kFontBody, state) + 30)), kText);
   if (!state.empty()) l->text(kFontBody, kLayoutW - kMarginX, 538, state, kMuted, kAlignRight);
   if (paused) {
     l->round_rect(kLayoutW / 2 - 46, 300, 32, 110, 8, rgb(0xF4F2FF, 0.9f));
@@ -724,8 +891,9 @@ void App::draw_film(DrawList* l) {
                         {t(kStrBtnArrows), "10 s", film_.length_ms != 0},
                         {"L1 / R1", "1 min", film_.length_ms != 0},
                         {"L2 / R2", "5 min", film_.length_ms != 0},
+                        {t(kStrBtnTriangle), t(kStrHintTracks), film_.have_tracks},
                         {t(kStrBtnCircle), t(kStrHintStop), true}};
-  draw_hints(l, hints, 5);
+  draw_hints(l, hints, 6);
 }
 
 void App::draw_all(DrawList* l) {

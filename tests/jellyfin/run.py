@@ -91,6 +91,15 @@ try:
         for d in "/media/films/Long (2001)" /media/shows/Serie; do
           /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i "testsrc2=s=1280x720" -frames:v 1 "$d/landscape.jpg"
         done
+        # Long has two languages, and subtitles that tell the time.
+        cues() { for i in $(seq 0 2 418); do printf '%d\\n00:%02d:%02d,000 --> 00:%02d:%02d,500\\n%s\\n\\n' $((i / 2 + 1)) $((i / 60)) $((i % 60)) $(((i + 1) / 60)) $(((i + 1) % 60)) "$1"; done; }
+        cues "<i>Déjà</i> là, l'été & le cœur
+deuxième ligne" > /tmp/fr.srt
+        cues "Привет, как дела" > /tmp/ru.srt
+        long="/media/films/Long (2001)/Long (2001).mkv"
+        /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -i "$long" -f lavfi -i sine=880:r=48000:d=420 -i /tmp/fr.srt -i /tmp/ru.srt -map 0:v -map 0:a -map 1 -map 2 -map 3 -c copy -c:a:1 aac -b:a:1 64k -c:s srt \\
+          -metadata:s:a:0 language=eng -metadata:s:a:1 language=fre -metadata:s:s:0 language=fre -metadata:s:s:1 language=rus -disposition:s 0 /tmp/long.mkv
+        mv /tmp/long.mkv "$long"
         for i in $(seq 10 $1); do
           d="/media/films/Film $i, un titre assez long (19$i)"; mkdir "$d"; ln "$short" "$d/Film $i, un titre assez long (19$i).mkv"
           poster "$d" 0x$(printf %02x $((i * 4)))40a0 0x20$(printf %02x $((255 - i * 4)))60

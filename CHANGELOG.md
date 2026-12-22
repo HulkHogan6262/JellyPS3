@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+- Video tab: decodes two clips, 720p and 1080p, with the console's H.264 decoder, compares every
+  picture with a reference and measures speed and memory. No playback yet.
+
 ## 0.3.1 (unreleased)
 
 - User name and password: open the console's keyboard with the settings Movian uses, after a report

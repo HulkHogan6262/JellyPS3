@@ -6,6 +6,7 @@
   X(TabNetwork, "Network", "Réseau")                                                          \
   X(TabAccount, "Account", "Compte")                                                           \
   X(TabStorage, "Storage", "Stockage")                                                         \
+  X(TabVideo, "Video", "Vidéo")                                                                \
   X(TabPad, "Controller", "Manette")                                                           \
   X(TabAbout, "Project status", "État du projet")                                              \
   X(Resolution, "Video output", "Sortie vidéo")                                                \
@@ -67,6 +68,24 @@
   X(ErrCertificate, "The server's certificate is not valid", "Le certificat du serveur n'est pas valide") \
   X(ErrClock, "Check the date and time of the console", "Vérifiez la date et l'heure de la console") \
   X(ErrProtocol, "The connection was interrupted", "La connexion a été interrompue")           \
+  X(HintVideo, "Test the decoder", "Tester le décodeur")                                       \
+  X(VidIntro, "Measures how fast this console decodes H.264. No picture is shown yet.",        \
+    "Mesure la vitesse de décodage H.264 de la console. Aucune image n'est encore affichée.")  \
+  X(VidRunning, "Decoding... a few seconds.", "Décodage... quelques secondes.")                \
+  X(Vid720, "H.264 720p, 4 Mbit/s", "H.264 720p, 4 Mbit/s")                                    \
+  X(Vid1080, "H.264 1080p, 10 Mbit/s", "H.264 1080p, 10 Mbit/s")                               \
+  X(VidFps, "pictures per second", "images par seconde")                                       \
+  X(VidSlowest, "slowest:", "la plus lente :")                                      \
+  X(VidExact, "Compared with the reference decoder", "Comparaison au décodeur de référence")   \
+  X(VidExactYes, "identical", "identique")                                                     \
+  X(VidExactNo, "different", "différent")                                                      \
+  X(VidMemory, "Memory: decoder / still free", "Mémoire : décodeur / encore libre")            \
+  X(VidNoDecoder, "No decoder on this machine", "Pas de décodeur sur cette machine")           \
+  X(VidNoClip, "Test file missing", "Fichier de test absent")                                  \
+  X(VidNoMemory, "Not enough memory", "Mémoire insuffisante")                                  \
+  X(VidOpen, "The decoder did not open", "Le décodeur ne s'ouvre pas")                         \
+  X(VidDecode, "Decoding error", "Erreur de décodage")                                         \
+  X(VidPictures, "Pictures are missing", "Des images manquent")                                \
   X(Keyboard, "Keyboard", "Clavier")                                                           \
   X(ErrKeyboard, "The console refused to open it", "La console a refusé de l'ouvrir")          \
   X(ErrCancelled, "Cancelled", "Annulé")                                                       \

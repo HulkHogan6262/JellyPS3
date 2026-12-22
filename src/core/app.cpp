@@ -16,7 +16,7 @@ const Color kText = rgb(0xF4F2FF), kMuted = rgb(0xA6A2C4), kPanel = rgb(0x1A1830
 const Color kViolet = rgb(0x9A5CF5), kBlue = rgb(0x3D8BFF);
 const Color kGood = rgb(0x5FE0A5), kBad = rgb(0xFF6B7D);
 
-const StringId kTabNames[App::kTabCount] = {kStrTabSystem, kStrTabNetwork, kStrTabAccount, kStrTabStorage,
+const StringId kTabNames[App::kTabCount] = {kStrTabSystem, kStrTabNetwork, kStrTabAccount, kStrTabStorage, kStrTabVideo,
                                                  kStrTabPad, kStrTabAbout};
 const StringId kHttpErrors[] = {kStrOk, kStrErrRequest, kStrErrInsecure, kStrErrDns, kStrErrConnect,
                                 kStrErrTimeout, kStrErrTls, kStrErrCertificate, kStrErrClock,
@@ -69,6 +69,7 @@ void App::start(const DisplayInfo& display) {
     if (random) config_.set("device_id", device);
     else LOGE("no random source: temporary device identifier");
   }
+  if (!video_queue_.start("jellyps3-video", 64 * 1024)) LOGE("cannot start the video thread");
   if (!online_.start(server, device)) LOGE("cannot start the network thread");
   net_ = online_.state();
   started_ = true;
@@ -80,6 +81,8 @@ void App::stop() {
   if (!started_) return;
   started_ = false;
   LOGI("stopping");
+  video_cancel_ = true;
+  video_queue_.stop();
   online_.stop();
   io_.stop();
   log_flush();
@@ -181,6 +184,11 @@ void App::update(const PadState& pad, uint64_t now) {
     save();
   }
   if ((hit & kCross) && tab_ == kTabStorage) check_storage();
+  if ((hit & kCross) && tab_ == kTabVideo && video_state_ != kVideoRunning) {
+    video_state_ = kVideoRunning;
+    // Its own thread: decoding must not hold back the disk or the network.
+    if (!video_queue_.push(job_video, this)) video_state_ = kVideoIdle;
+  }
 
   net_ = online_.state();
   const bool idle = net_.activity == kActNone;
@@ -273,6 +281,7 @@ void App::draw_chrome(DrawList* l) {
       {"L1 / R1", kStrHintTabs, true},
       {t(kStrBtnTriangle), kStrHintLanguage, tab_ != kTabPad},
       {t(kStrBtnCross), kStrHintRetest, tab_ == kTabStorage},
+      {t(kStrBtnCross), kStrHintVideo, tab_ == kTabVideo && video_state_ != kVideoRunning},
       {t(kStrBtnCross), kStrHintCheck, tab_ == kTabNetwork && !net_.server.empty()},
       {t(kStrBtnSquare), kStrHintServer, tab_ == kTabNetwork && display_.text_input},
       {t(kStrBtnCross), kStrHintQuick, account && !net_.signed_in},
@@ -382,6 +391,34 @@ void App::draw_account(DrawList* l) {
   row(l, y, kStrAccChacha, rate(net_.ciphers.chacha20_poly1305), kText);
 }
 
+void App::job_video(void* self) {
+  App* app = static_cast<App*>(self);
+  for (int i = 0; i < 2; i++) run_video_test(kVideoClips[i], &app->video_cancel_, &app->video_[i]);
+  app->video_state_ = kVideoDone;
+}
+
+void App::draw_video(DrawList* l) {
+  const bool fr = lang_ == kFrench;
+  float y = 212;
+  if (video_state_ != kVideoDone) {
+    l->text(kFontBody, kMarginX, y, t(video_state_ == kVideoRunning ? kStrVidRunning : kStrVidIntro), kMuted);
+    return;
+  }
+  const StringId errors[] = {kStrOk, kStrVidNoDecoder, kStrVidNoClip, kStrVidNoMemory, kStrVidOpen, kStrVidDecode, kStrVidPictures};
+  const StringId names[] = {kStrVid720, kStrVid1080};
+  for (int i = 0; i < 2; i++) {
+    const VideoReport& r = video_[i];
+    if (r.error != VideoReport::kOk) {
+      y = row(l, y, names[i], t(errors[r.error]) + (r.code ? format("  (%08X)", unsigned(r.code)) : std::string()), kBad);
+      continue;
+    }
+    // 30 pictures a second is what most films and series need, with a margin.
+    y = row(l, y, names[i], format("%.0f ", double(r.fps)) + t(kStrVidFps) + format("  (%s %.0f ms)", t(kStrVidSlowest), double(r.slowest_ms)), r.fps >= 30 ? kGood : kBad);
+    y = row(l, y, kStrVidExact, t(r.exact ? kStrVidExactYes : kStrVidExactNo), r.exact ? kGood : kBad);
+    y = row(l, y, kStrVidMemory, format_bytes(r.memory, fr) + "  /  " + format_bytes(r.memory_left, fr), kText) + 8;
+  }
+}
+
 void App::draw_storage(DrawList* l) {
   const bool fr = lang_ == kFrench;
   float y = 212;
@@ -475,6 +512,7 @@ void App::draw(DrawList* l) {
     case kTabNetwork: draw_network(l); break;
     case kTabAccount: draw_account(l); break;
     case kTabStorage: draw_storage(l); break;
+    case kTabVideo: draw_video(l); break;
     case kTabPad: draw_pad(l); break;
     default: draw_about(l); break;
   }

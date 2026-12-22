@@ -25,6 +25,8 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
   flag cancels the request in progress.
 - **`Online`** owns that thread and the session. It runs one action at a time; the interface reads
   an `OnlineState` snapshot, copied under a lock once per frame. `JellyfinApi` is blocking and stateless.
+- **Video:** `VideoDecoder` (platform) takes access units cut by `h264_access_unit` and writes YUV 4:2:0
+  pictures into buffers supplied by a `VideoOutput`, on the decoder's own thread.
 - **Text input:** `App` asks through `take_text_request`; the platform shows its keyboard and answers
   with `text_entered`.
 - **Data shared with jobs:** `StorageReport` belongs to the job until `storage_state_` says it is

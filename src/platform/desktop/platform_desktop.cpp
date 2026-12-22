@@ -141,3 +141,6 @@ void Thread::join() {
 }
 
 }  // namespace platform
+
+#include "player/video_decoder.h"
+VideoDecoder* VideoDecoder::create() { return nullptr; }  // playback is only for the console

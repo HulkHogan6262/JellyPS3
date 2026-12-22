@@ -7,6 +7,7 @@
 #include "config/config.h"
 #include "core/job_queue.h"
 #include "core/online.h"
+#include "player/video_test.h"
 #include "core/storage.h"
 #include "input/input.h"
 #include "renderer/draw_list.h"
@@ -26,7 +27,7 @@ struct TextRequest {
 
 class App {
  public:
-  enum Tab { kTabSystem, kTabNetwork, kTabAccount, kTabStorage, kTabPad, kTabAbout, kTabCount };
+  enum Tab { kTabSystem, kTabNetwork, kTabAccount, kTabStorage, kTabVideo, kTabPad, kTabAbout, kTabCount };
   static const uint32_t kClearColor = 0x0B0A14;
 
   App();
@@ -49,11 +50,13 @@ class App {
   Tab tab() const { return tab_; }
   Language language() const { return lang_; }
   bool storage_done() const { return storage_state_ == kStorageDone; }
+  bool video_done() const { return video_state_ == kVideoDone; }
   const StorageReport& storage() const { return storage_; }
   int launches() const { return launches_; }
 
  private:
   enum { kStorageIdle, kStorageRunning, kStorageDone };
+  enum { kVideoIdle, kVideoRunning, kVideoDone };
   static void job_storage(void* self);
   static void job_save(void* self);
   static void job_flush(void*);
@@ -70,6 +73,8 @@ class App {
   void ask(TextRequest::Kind kind, StringId title, const std::string& initial);
   std::string error_text(const ApiResult& r) const;
   void draw_storage(DrawList* l);
+  void draw_video(DrawList* l);
+  static void job_video(void* self);
   void draw_pad(DrawList* l);
   void draw_about(DrawList* l);
 
@@ -90,6 +95,10 @@ class App {
   platform::Mutex save_mutex_;
   StorageReport storage_;    // owned by the job while kStorageRunning
   std::atomic<int> storage_state_;
+  JobQueue video_queue_;
+  VideoReport video_[2];     // owned by the job while kVideoRunning
+  std::atomic<int> video_state_{kVideoIdle};
+  std::atomic<bool> video_cancel_{false};
   Tab tab_;
   Language lang_;
   bool entropy_ok_, started_;

@@ -10,7 +10,7 @@
 #   make test-api(-ps3)  sign-in against a real Jellyfin server started in a container
 #   make test-tls-ps3  mbedTLS self-tests as a PS3 program, run in RPCS3
 #   make run-rpcs3  installs the package content in a private RPCS3 and starts it
-VERSION  := 0.3.1
+VERSION  := 0.4.0
 TITLE    := JellyPS3
 TITLE_ID := JFPS30001
 CONTENT_ID := UP0001-$(TITLE_ID)_00-0000000000000000
@@ -24,7 +24,7 @@ export PATH := $(PS3DEV)/bin:$(PS3DEV)/ppu/bin:$(PS3DEV)/spu/bin:$(PATH)
 
 B := build
 COMMON_SRC := $(wildcard src/core/*.cpp src/config/*.cpp src/input/*.cpp src/renderer/*.cpp src/ui/*.cpp src/utils/*.cpp \
-  src/network/*.cpp src/tls/*.cpp src/jellyfin/*.cpp)
+  src/network/*.cpp src/tls/*.cpp src/jellyfin/*.cpp src/player/*.cpp)
 CJSON := third_party/cjson/cJSON
 # Far below cJSON's default: the network thread has a 256 KB stack.
 C_FLAGS := -std=gnu99 -O2 -Wall -DCJSON_NESTING_LIMIT=64
@@ -50,11 +50,12 @@ all: ps3
 PS3_CXXFLAGS := $(CXXSTD) -O2 -mcpu=cell -mhard-float -fmodulo-sched -ffunction-sections \
   -fdata-sections $(WARN) $(DEFS) $(INCLUDES) -I$(B)/ps3/gen -isystem $(PSL1GHT)/ppu/include \
   -D_GLIBCXX11_USE_C99_STDIO $(NET_DEFS) -isystem $(B)/deps/ps3/include
-PS3_LIBS := -L$(B)/deps/ps3/lib $(NET_LIBS) -L$(PSL1GHT)/ppu/lib -lnet -lnetctl -lrsx -lgcm_sys -lio -lsysutil -lsysmodule -lsysfs -lrt -llv2 -lm
+PS3_LIBS := -L$(B)/deps/ps3/lib $(NET_LIBS) -L$(PSL1GHT)/ppu/lib -lnet -lnetctl -lvdec -lrsx -lgcm_sys -lio -lsysutil -lsysmodule -lsysfs -lrt -llv2 -lm
 PS3_LDFLAGS := -mhard-float -Wl,--gc-sections
 FONT_OBJ := $(B)/ps3/gen/NotoSans_Regular_ttf.o $(B)/ps3/gen/NotoSans_SemiBold_ttf.o
 SHADER_OBJ := $(B)/ps3/gen/ui_vpo.o $(B)/ps3/gen/ui_fpo.o
 GEN_OBJ := $(FONT_OBJ) $(SHADER_OBJ)
+PS3_PLATFORM_OBJ := $(B)/ps3/src/platform/ps3/platform_ps3.o $(B)/ps3/src/platform/ps3/video_decoder.o
 PS3_OBJ := $(PS3_SRC:%.cpp=$(B)/ps3/%.o) $(B)/ps3/$(CJSON).o
 $(B)/ps3/$(CJSON).o: $(CJSON).c Makefile
 	@mkdir -p $(@D)
@@ -102,7 +103,7 @@ PKG := $(B)/$(TITLE)-v$(VERSION).pkg
 PKG_ROOT := $(B)/pkg
 pkg: $(PKG)
 
-$(PKG): $(B)/ps3/JellyPS3.sprx.elf assets/sfo.xml.in assets/images/ICON0.PNG assets/images/PIC1.PNG assets/certificates/cacert.pem
+$(PKG): $(B)/ps3/JellyPS3.sprx.elf assets/sfo.xml.in assets/images/ICON0.PNG assets/images/PIC1.PNG assets/certificates/cacert.pem $(wildcard assets/video/*.h264)
 	rm -rf $(PKG_ROOT) && mkdir -p $(PKG_ROOT)/USRDIR
 	make_self_npdrm $< $(PKG_ROOT)/USRDIR/EBOOT.BIN $(CONTENT_ID) > /dev/null
 	sed 's/@VERSION@/$(SFO_VERSION)/' assets/sfo.xml.in > $(B)/sfo.xml
@@ -112,6 +113,7 @@ $(PKG): $(B)/ps3/JellyPS3.sprx.elf assets/sfo.xml.in assets/images/ICON0.PNG ass
 	cp assets/fonts/OFL.txt $(PKG_ROOT)/USRDIR/OFL.txt
 	cp THIRD_PARTY.md $(PKG_ROOT)/USRDIR/THIRD_PARTY.md
 	cp assets/certificates/cacert.pem $(PKG_ROOT)/USRDIR/cacert.pem
+	cp assets/video/*.h264 $(PKG_ROOT)/USRDIR/
 	pkg --contentid $(CONTENT_ID) $(PKG_ROOT)/ $@ > /dev/null
 	package_finalize $@
 	cd $(@D) && sha256sum $(@F) > $(@F).sha256
@@ -182,7 +184,7 @@ test-online: $(B)/test/run-probe
 $(B)/test/run-probe: $(PROBE_SRC:%.cpp=$(B)/test/%.o) $(B)/test/src/platform/desktop/platform_desktop.o $(B)/test/$(CJSON).o
 	$(TEST_CXX) $(SAN) $^ $(HOST_LIBS) -o $@
 
-PS3_TEST_OBJ := $(patsubst %.cpp,$(B)/ps3/%.o,$(COMMON_SRC) $(TEST_SRC) src/platform/ps3/platform_ps3.cpp)
+PS3_TEST_OBJ := $(patsubst %.cpp,$(B)/ps3/%.o,$(COMMON_SRC) $(TEST_SRC) src/platform/ps3/platform_ps3.cpp src/platform/ps3/video_decoder.cpp)
 $(B)/ps3/tests.elf: $(PS3_TEST_OBJ) $(B)/ps3/$(CJSON).o $(FONT_OBJ)
 	ppu-g++ $(PS3_LDFLAGS) $^ $(PS3_LIBS) -o $@
 # The program can only write inside an installed title: run it from there.
@@ -192,7 +194,7 @@ test-ps3: $(B)/ps3/tests.self $(PKG) $(B)/ps3/JellyPS3.self
 	scripts/run-rpcs3.sh -r Null -t 60 -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/tests.self | tee $(B)/ps3/tests.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/tests.log
 
-$(B)/ps3/net-tests.elf: $(NET_TEST_SRC:%.cpp=$(B)/ps3/%.o) $(B)/ps3/src/platform/ps3/platform_ps3.o $(B)/ps3/$(CJSON).o $(FONT_OBJ)
+$(B)/ps3/net-tests.elf: $(NET_TEST_SRC:%.cpp=$(B)/ps3/%.o) $(PS3_PLATFORM_OBJ) $(B)/ps3/$(CJSON).o $(FONT_OBJ)
 	ppu-g++ $(PS3_LDFLAGS) $^ $(PS3_LIBS) -o $@
 test-net-ps3: $(B)/ps3/net-tests.self $(PKG) $(B)/ps3/JellyPS3.self
 	scripts/install-rpcs3.sh $(TITLE_ID)
@@ -201,7 +203,7 @@ test-net-ps3: $(B)/ps3/net-tests.self $(PKG) $(B)/ps3/JellyPS3.self
 	  -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/net-tests.self | tee $(B)/ps3/net-tests.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/net-tests.log
 
-$(B)/ps3/probe.elf: $(PROBE_SRC:%.cpp=$(B)/ps3/%.o) $(B)/ps3/src/platform/ps3/platform_ps3.o $(B)/ps3/$(CJSON).o $(FONT_OBJ)
+$(B)/ps3/probe.elf: $(PROBE_SRC:%.cpp=$(B)/ps3/%.o) $(PS3_PLATFORM_OBJ) $(B)/ps3/$(CJSON).o $(FONT_OBJ)
 	ppu-g++ $(PS3_LDFLAGS) $^ $(PS3_LIBS) -o $@
 test-online-ps3: $(B)/ps3/probe.self $(PKG) $(B)/ps3/JellyPS3.self
 	scripts/install-rpcs3.sh $(TITLE_ID)
@@ -209,7 +211,7 @@ test-online-ps3: $(B)/ps3/probe.self $(PKG) $(B)/ps3/JellyPS3.self
 	scripts/run-rpcs3.sh -r Null -t 90 -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/probe.self | tee $(B)/ps3/probe.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/probe.log
 
-$(B)/ps3/api-tests.elf: $(API_TEST_SRC:%.cpp=$(B)/ps3/%.o) $(B)/ps3/src/platform/ps3/platform_ps3.o $(B)/ps3/$(CJSON).o $(FONT_OBJ)
+$(B)/ps3/api-tests.elf: $(API_TEST_SRC:%.cpp=$(B)/ps3/%.o) $(PS3_PLATFORM_OBJ) $(B)/ps3/$(CJSON).o $(FONT_OBJ)
 	ppu-g++ $(PS3_LDFLAGS) $^ $(PS3_LIBS) -o $@
 test-api-ps3: $(B)/ps3/api-tests.self $(PKG) $(B)/ps3/JellyPS3.self
 	scripts/install-rpcs3.sh $(TITLE_ID)

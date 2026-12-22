@@ -16,7 +16,8 @@ CFW, Wi-Fi and other models are not tested.
 | Persistent storage in the title's directory | Feasible | [console] |
 | Secure random source | Available: `sysGetRandomNumber` | [console] |
 | TLS 1.2 and 1.3, HTTP | Works; fast enough for video with ChaCha20 only | [console] |
-| Hardware H.264 and MPEG-2 decoding | Exposed by PSL1GHT, used by Movian | [source] |
+| H.264 decoding by the system library (`cellVdec`, on SPUs) | Works at 720p and 1080p, every picture exact; speed on a console unknown | [run] / [open] |
+| MPEG-2 decoding | Same library, used by Movian | [source] |
 | AAC, AC3, MP3, FLAC decoding | Software (FFmpeg); PSL1GHT has no `adec` header | [source] |
 | HEVC, VP9, AV1, HDR | Not on this hardware: server transcoding | [source] |
 | IPv6 | Not with PSL1GHT's socket API | [source] |
@@ -25,6 +26,17 @@ CFW, Wi-Fi and other models are not tested.
 
 A process gets 209 MB of main memory, not 256: the system keeps the rest. The RSX
 exposes 234 MB of its 256. JellyPS3 0.1.0 uses 9.6 MB and 13.5 MB of them at 720p. [run]
+
+## Video decoder
+
+Memory taken by the H.264 decoder, as reported by the library in RPCS3: 32 MB at level 3.1 (720p),
+55 MB at level 4.1 (1080p), which leaves about 135 MB beside the interface. [run]
+
+- Limits taken from Movian: level 4.2, 8 bits, and at 1080p at most 4 reference pictures. Anything
+  else must be transcoded by the server. [source]
+- Frame rates measured in RPCS3 are those of the PC's processor and say nothing of the console. [open]
+- PSL1GHT declares `pic_order_count` in `vdecH264Info` with the wrong size: every later member is
+  shifted. Only width and height are read; time stamps give the display order.
 
 ## TLS
 
@@ -116,3 +128,7 @@ reports that 0.3.1 works, without detailing 12.
 11. SELECT signs out; Square signs in with name and password; the password is hidden while typed.
 12. Quit and start again: still signed in.
 13. Cross measures the speeds: note the four values.
+
+Version 0.4.0, not done yet:
+
+14. Video tab, Cross: note every value for 720p and 1080p, and whether the interface stays fluid.

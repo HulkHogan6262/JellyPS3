@@ -58,5 +58,8 @@ Files. With HEN, enable HEN first. The log is
 
 ## Updating mbedTLS and curl
 
+The clips in `assets/video` are original and made by `scripts/gen-video.sh` (ffmpeg with x264). If you
+regenerate them, copy the printed checksums to `src/player/video_test.cpp`.
+
 Change versions and checksums in `scripts/versions.env`, then run `make test-net test-net-ps3
 test-tls-ps3`. For mbedTLS stay on an LTS branch. Certificates: [NETWORK.md](NETWORK.md).

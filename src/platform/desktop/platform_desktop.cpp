@@ -143,4 +143,6 @@ void Thread::join() {
 }  // namespace platform
 
 #include "player/video_decoder.h"
+#include "player/audio_output.h"
+AudioOutput* AudioOutput::create() { return nullptr; }
 VideoDecoder* VideoDecoder::create() { return nullptr; }  // playback is only for the console

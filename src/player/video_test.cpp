@@ -14,8 +14,8 @@
 #include "utils/log.h"
 #include "utils/text.h"
 
-const VideoClip kVideoClips[2] = {{"test720.ts", 1280, 720, 31, 48, 0x10FDE32Bu},
-                                  {"test1080.ts", 1920, 1080, 41, 48, 0x6541CCE6u}};
+const VideoClip kVideoClips[2] = {{"test720.ts", 1280, 720, 31, 48, 0xCD1ABDF0u},
+                                  {"test1080.ts", 1920, 1080, 41, 48, 0x5F411D59u}};
 
 namespace {
 class Counter : public VideoOutput {

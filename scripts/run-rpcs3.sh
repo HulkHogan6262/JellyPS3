@@ -42,6 +42,7 @@ fi
 # The first run compiles the firmware modules (cached afterwards); leave the
 # developer some CPU meanwhile.
 sed -i -E "/^Video:/,/^[A-Z]/s/^  Renderer: .*/  Renderer: $renderer/
+  /^Audio:/,/^[A-Z]/s/^  Renderer: .*/  Renderer: ${RPCS3_AUDIO:-Null}/
   s/^  Internet enabled: .*/  Internet enabled: Connected/
   s/^  LLVM Precompilation: .*/  LLVM Precompilation: false/
   s/^  Max LLVM Compile Threads: .*/  Max LLVM Compile Threads: ${RPCS3_LLVM_THREADS:-10}/" "$cfg/config.yml"

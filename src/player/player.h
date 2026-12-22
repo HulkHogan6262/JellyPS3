@@ -1,10 +1,12 @@
 // Plays a transport stream: reading and decoding on its own thread, pictures handed to the
-// interface at the pace of their time stamps. No sound yet.
+// interface at the pace of the sound, or of the system clock when there is none.
 #pragma once
 #include <atomic>
 #include <memory>
 #include <string>
 
+#include "player/audio_decoder.h"
+#include "player/audio_queue.h"
 #include "player/frame_queue.h"
 #include "player/ts_demux.h"
 
@@ -22,28 +24,36 @@ class Player : private TsSink {
   uint32_t error() const { return error_; }
   int shown() const { return queue_.shown(); }
   int dropped() const { return queue_.dropped(); }
+  bool has_sound() const { return sound_; }
+  int sound_gaps() const { return audio_.underruns(); }
 
  private:
   static void thread_main(void* self);
   void run();
   bool on_video(std::string* data, uint64_t pts) override;
-  bool on_audio(std::string*, uint64_t) override { return !cancel_; }
+  bool on_audio(std::string* data, uint64_t pts) override;
+  uint64_t time(uint64_t pts);  // on the playback's own scale
 
   FrameQueue queue_;
+  AudioQueue audio_;
+  std::unique_ptr<AudioOutput> output_;
   platform::Thread thread_;
   std::string path_;
   int level_ = 0, loops_ = 0;
   bool started_ = false;
-  std::atomic<bool> cancel_{false}, decoded_{false};
+  std::atomic<bool> cancel_{false}, decoded_{false}, sound_{false};
   std::atomic<uint32_t> error_{0};
 
   // Main thread.
   bool clock_running_ = false;
   uint64_t clock_us_ = 0, clock_pts_ = 0;
-  uint64_t clock(uint64_t now_us) const { return clock_pts_ + (now_us - clock_us_) * 9 / 100; }
+  uint64_t clock(uint64_t now_us) const;
 
   // Player thread.
   std::unique_ptr<VideoDecoder> decoder_;
+  AudioDecoder audio_decoder_;
+  bool audio_open_ = false;
+  std::vector<float> samples_;
   std::string units_[VideoDecoder::kQueue + 1];  // the decoder reads them after decode() returns
   unsigned unit_ = 0;
   bool have_first_ = false;

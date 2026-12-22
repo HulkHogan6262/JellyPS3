@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+- Sound for the built-in clip: AAC decoded by FFmpeg 8.1, pictures synchronised with what is heard.
+  AC3, E-AC3, MP3 and FLAC decoders are included but not used yet.
+
 ## 0.5.0 (unreleased)
 
 - Video tab: Square plays a built-in 1080p clip full screen, paced by its time stamps, and counts

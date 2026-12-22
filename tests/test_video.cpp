@@ -1,7 +1,10 @@
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "platform/platform.h"
+#include "player/audio_decoder.h"
+#include "player/audio_queue.h"
 #include "player/h264.h"
 #include "player/player.h"
 #include "player/ts_demux.h"
@@ -123,11 +126,97 @@ TEST(player_plays_the_clip) {
   }
   CHECK(p.error() == 0 && ordered);
   CHECK(p.shown() + p.dropped() == 96 && p.shown() > 80);
+  CHECK(p.has_sound() && p.sound_gaps() == 0);
   p.stop();
   // Stopping in the middle must not hang.
   CHECK(p.start(clip_path(kVideoClips[0].name), kVideoClips[0].level, 50, &memory[0], memory.size()));
   platform::sleep_us(700000);
   p.stop();
+}
+
+struct Sound : public TsSink {
+  AudioDecoder decoder;
+  std::vector<float> samples;
+  uint64_t first_audio = 0, first_video = 0;
+  bool on_video(std::string*, uint64_t pts) override {
+    if (!first_video) first_video = pts;
+    return true;
+  }
+  bool on_audio(std::string* d, uint64_t pts) override {
+    if (!first_audio) first_audio = pts;
+    decoder.decode(reinterpret_cast<const uint8_t*>(d->data()), d->size(), &samples);
+    return true;
+  }
+};
+
+// The clip holds a 440 Hz tone, with a beep at 1760 Hz at each second.
+TEST(aac_decodes_the_tone) {
+  std::string clip;
+  CHECK(read_file(clip_path(kVideoClips[0].name), &clip, 8 << 20));
+  Sound s;
+  CHECK(s.decoder.open(AudioDecoder::kAac));
+  TsDemuxer d(&s);
+  d.push(reinterpret_cast<const uint8_t*>(clip.data()), clip.size());
+  d.finish();
+  CHECK(s.decoder.errors() == 0);
+  const size_t frames = s.samples.size() / 2;
+  CHECK(frames > 95000 && frames < 99000);
+  // Between two beeps.
+  int crossings = 0;
+  double energy = 0;
+  bool same = true;
+  for (size_t i = 24000; i < 40000 && i < frames; i++) {
+    crossings += s.samples[i * 2] >= 0 && s.samples[i * 2 - 2] < 0;
+    energy += s.samples[i * 2] * s.samples[i * 2];
+    same = same && std::fabs(s.samples[i * 2] - s.samples[i * 2 + 1]) < 0.01f;
+  }
+  CHECK(crossings >= 146 && crossings <= 148);  // 440 * 16000 / 48000 = 146.7
+  const double level = std::sqrt(energy / 16000);
+  CHECK(level > 0.05 && level < 0.2 && same);
+  // Noise must neither crash nor stop the decoder.
+  std::string noise(3000, 0);
+  for (size_t i = 0; i < noise.size(); i++) noise[i] = char(i * i * 7 + 13);
+  std::vector<float> out;
+  s.decoder.decode(reinterpret_cast<const uint8_t*>(noise.data()), noise.size(), &out);
+}
+
+TEST(audio_queue_keeps_time) {
+  AudioQueue q;
+  q.reset();
+  std::vector<float> s(9600 * 2, 0.5f), out(4800 * 2);
+  uint64_t t = 0;
+  q.read(out.data(), 256, 0);
+  CHECK(!q.clock(0, &t) && out[0] == 0);
+  CHECK(q.write(s.data(), 9600, 90000));  // 200 ms
+  q.read(out.data(), 256, 0);
+  CHECK(!q.clock(0, &t) && out[0] == 0);  // not playing yet: nothing is lost
+  q.play();
+  q.read(out.data(), 4800, 480);
+  const uint64_t now = platform::time_us();
+  CHECK(out[0] == 0.5f && out[9599] == 0.5f);
+  CHECK(q.clock(0, &t) && t == 90000 - 900);
+  CHECK(q.clock(now + 1000000, &t) && t == 90000 - 900 + 9000);  // not past what was read
+  // 100 ms are missing: silence. 100 ms too many: cut.
+  CHECK(q.write(s.data(), 9600, 90000 + 18000 + 9000));
+  CHECK(q.write(s.data(), 9600, 90000 + 18000 + 9000 + 9000));
+  q.read(out.data(), 4800, 0);
+  CHECK(out[0] == 0.5f);
+  q.read(out.data(), 4800, 0);
+  CHECK(out[0] == 0 && out[9599] == 0);
+  for (int i = 0; i < 3; i++) q.read(out.data(), 4800, 0);
+  CHECK(out[9599] == 0.5f && q.empty() && q.underruns() == 0);
+  q.read(out.data(), 4800, 0);
+  q.read(out.data(), 4800, 0);
+  CHECK(out[0] == 0 && q.underruns() == 1);
+  CHECK(q.clock(now + 9000000, &t));
+  uint64_t later = 0;
+  q.read(out.data(), 4800, 0);
+  CHECK(q.clock(now + 9000000, &later) && later == t);  // starved: time stands still
+  q.end();
+  q.read(out.data(), 4800, 0);
+  CHECK(q.clock(now + 9000000, &later) && later == t + 9000);
+  q.cancel();
+  CHECK(!q.write(s.data(), 9600, 0));
 }
 
 // Only the console has a decoder: elsewhere the report must say so.

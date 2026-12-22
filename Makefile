@@ -10,7 +10,7 @@
 #   make test-api(-ps3)  sign-in against a real Jellyfin server started in a container
 #   make test-tls-ps3  mbedTLS self-tests as a PS3 program, run in RPCS3
 #   make run-rpcs3  installs the package content in a private RPCS3 and starts it
-VERSION  := 0.5.0
+VERSION  := 0.6.0
 TITLE    := JellyPS3
 TITLE_ID := JFPS30001
 CONTENT_ID := UP0001-$(TITLE_ID)_00-0000000000000000
@@ -40,6 +40,7 @@ INCLUDES := -Isrc -isystem third_party/stb -isystem third_party/cjson
 NET_DEFS := -DCURL_STATICLIB -isystem third_party/mbedtls \
   -DMBEDTLS_USER_CONFIG_FILE='"tls_user_config.h"' -DTF_PSA_CRYPTO_USER_CONFIG_FILE='"crypto_user_config.h"'
 NET_LIBS := -lcurl -lmbedtls
+AUDIO_LIBS := -lavcodec -lswresample -lavutil
 
 .PHONY: all ps3 pkg desktop test test-ps3 test-net test-net-ps3 test-online test-online-ps3 test-api test-api-ps3 test-tls-ps3 deps-ps3 deps-host run-rpcs3 assets clean
 .SECONDARY:
@@ -49,13 +50,14 @@ all: ps3
 # ---- PS3 --------------------------------------------------------------------
 PS3_CXXFLAGS := $(CXXSTD) -O2 -mcpu=cell -mhard-float -fmodulo-sched -ffunction-sections \
   -fdata-sections $(WARN) $(DEFS) $(INCLUDES) -I$(B)/ps3/gen -isystem $(PSL1GHT)/ppu/include \
-  -D_GLIBCXX11_USE_C99_STDIO $(NET_DEFS) -isystem $(B)/deps/ps3/include
-PS3_LIBS := -L$(B)/deps/ps3/lib $(NET_LIBS) -L$(PSL1GHT)/ppu/lib -lnet -lnetctl -lvdec -lrsx -lgcm_sys -lio -lsysutil -lsysmodule -lsysfs -lrt -llv2 -lm
+  -D_GLIBCXX11_USE_C99_STDIO $(NET_DEFS) -isystem $(B)/deps/ps3/include -isystem $(B)/deps/ffmpeg-ps3/include
+PS3_LIBS := -L$(B)/deps/ps3/lib $(NET_LIBS) -L$(B)/deps/ffmpeg-ps3/lib $(AUDIO_LIBS) -L$(PSL1GHT)/ppu/lib -lnet -lnetctl -laudio -lvdec -lrsx -lgcm_sys -lio -lsysutil -lsysmodule -lsysfs -lrt -llv2 -lm
 PS3_LDFLAGS := -mhard-float -Wl,--gc-sections
 FONT_OBJ := $(B)/ps3/gen/NotoSans_Regular_ttf.o $(B)/ps3/gen/NotoSans_SemiBold_ttf.o
 SHADER_OBJ := $(B)/ps3/gen/ui_vpo.o $(B)/ps3/gen/ui_fpo.o $(B)/ps3/gen/video_fpo.o
 GEN_OBJ := $(FONT_OBJ) $(SHADER_OBJ)
-PS3_PLATFORM_OBJ := $(B)/ps3/src/platform/ps3/platform_ps3.o $(B)/ps3/src/platform/ps3/video_decoder.o
+PS3_PLATFORM_OBJ := $(B)/ps3/src/platform/ps3/platform_ps3.o $(B)/ps3/src/platform/ps3/video_decoder.o \
+  $(B)/ps3/src/platform/ps3/audio_output.o
 PS3_OBJ := $(PS3_SRC:%.cpp=$(B)/ps3/%.o) $(B)/ps3/$(CJSON).o
 $(B)/ps3/$(CJSON).o: $(CJSON).c Makefile
 	@mkdir -p $(@D)
@@ -65,6 +67,7 @@ ps3: $(B)/ps3/JellyPS3.self
 
 deps-ps3 deps-host: deps-%:
 	@scripts/build-deps.sh $*
+	@scripts/build-ffmpeg.sh $*
 $(B)/ps3/%.o: %.cpp Makefile | $(GEN_OBJ) deps-ps3
 	@mkdir -p $(@D)
 	ppu-g++ $(PS3_CXXFLAGS) -MMD -MP -c $< -o $@
@@ -129,8 +132,8 @@ run-rpcs3: $(PKG) $(B)/ps3/JellyPS3.self
 SDL_CFLAGS := $(shell pkg-config --cflags sdl2 2>/dev/null && echo -DHAVE_SDL)
 SDL_LIBS := $(shell pkg-config --libs sdl2 2>/dev/null)
 HOST_CXXFLAGS := $(CXXSTD) -O2 -g $(WARN) $(DEFS) $(INCLUDES) -pthread \
-  $(NET_DEFS) -isystem $(B)/deps/host/include
-HOST_LIBS := -L$(B)/deps/host/lib $(NET_LIBS) -pthread
+  $(NET_DEFS) -isystem $(B)/deps/host/include -isystem $(B)/deps/ffmpeg-host/include
+HOST_LIBS := -L$(B)/deps/host/lib $(NET_LIBS) -L$(B)/deps/ffmpeg-host/lib $(AUDIO_LIBS) -pthread
 desktop: $(B)/desktop/jellyps3
 $(B)/desktop/jellyps3: $(DESKTOP_SRC:%.cpp=$(B)/desktop/%.o) $(B)/test/$(CJSON).o
 	$(CXX) $^ $(SDL_LIBS) $(HOST_LIBS) -o $@
@@ -184,7 +187,8 @@ test-online: $(B)/test/run-probe
 $(B)/test/run-probe: $(PROBE_SRC:%.cpp=$(B)/test/%.o) $(B)/test/src/platform/desktop/platform_desktop.o $(B)/test/$(CJSON).o
 	$(TEST_CXX) $(SAN) $^ $(HOST_LIBS) -o $@
 
-PS3_TEST_OBJ := $(patsubst %.cpp,$(B)/ps3/%.o,$(COMMON_SRC) $(TEST_SRC) src/platform/ps3/platform_ps3.cpp src/platform/ps3/video_decoder.cpp)
+PS3_TEST_OBJ := $(patsubst %.cpp,$(B)/ps3/%.o,$(COMMON_SRC) $(TEST_SRC) src/platform/ps3/platform_ps3.cpp src/platform/ps3/video_decoder.cpp \
+  src/platform/ps3/audio_output.cpp)
 $(B)/ps3/tests.elf: $(PS3_TEST_OBJ) $(B)/ps3/$(CJSON).o $(FONT_OBJ)
 	ppu-g++ $(PS3_LDFLAGS) $^ $(PS3_LIBS) -o $@
 # The program can only write inside an installed title: run it from there.

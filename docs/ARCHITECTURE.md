@@ -31,6 +31,9 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
   (8 pictures in video memory, 25 MB). The main thread asks for the picture due at each refresh; a full
   queue makes the decoder wait. A replaced picture stays untouched for two refreshes, because the RSX
   may still be reading it. `video.fcg` converts to RGB (BT.709, studio levels only for now).
+- **Sound:** the player's thread decodes to 48 kHz stereo into `AudioQueue` (2 s). `AudioOutput`, on a
+  high-priority thread, takes 256 samples every 5.3 ms. The queue is the clock of the playback: it says
+  what is being heard, and stands still if sound is missing. Without sound, the system clock is used.
 - **Text input:** `App` asks through `take_text_request`; the platform shows its keyboard and answers
   with `text_entered`.
 - **Data shared with jobs:** `StorageReport` belongs to the job until `storage_state_` says it is
@@ -47,5 +50,6 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
 | Same curl and mbedTLS on the PC as on the PS3 | Network tests under sanitizers exercise the code that ships |
 | cJSON, nesting limited to 64 | One small C file; the network thread has a 256 KB stack |
 | Session apart from the settings | Deleting it signs out; settings can be shared without a secret |
+| FFmpeg for sound | One library for AAC, AC3, MP3, FLAC, and later for MKV and MP4; builds with both compilers |
 | Text settings file with a CRC | Readable, and damage is detected instead of half applied |
 | Software renderer on desktop | Reference picture for the RSX output, no GPU needed for screenshots |

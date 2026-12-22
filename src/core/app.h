@@ -78,6 +78,7 @@ class App {
   void ask(TextRequest::Kind kind, StringId title, const std::string& initial);
   std::string error_text(const ApiResult& r) const;
   void draw_storage(DrawList* l);
+  std::string play_counts() const;
   void draw_video(DrawList* l);
   static void job_video(void* self);
   void draw_pad(DrawList* l);

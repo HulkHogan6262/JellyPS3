@@ -416,9 +416,10 @@ void App::draw_video(DrawList* l) {
   const bool fr = lang_ == kFrench;
   float y = 212;
   if (played_) {
-    const bool good = !player_.error() && player_.shown() && player_.dropped() * 100 <= player_.shown();
+    const bool good = !player_.error() && player_.shown() && player_.dropped() * 100 <= player_.shown() &&
+                      player_.has_sound() && !player_.sound_gaps();
     y = row(l, y, kStrPlayResult, player_.error() ? format("%s  (%08X)", t(kStrVidDecode), unsigned(player_.error()))
-              : format("%s : %d   %s : %d", t(kStrPlayShown), player_.shown(), t(kStrPlayDropped), player_.dropped()),
+              : play_counts(),
             good ? kGood : kBad);
   }
   if (video_state_ != kVideoDone) {
@@ -525,6 +526,11 @@ void App::draw_about(DrawList* l) {
   l->text(kFontSmall, kMarginX, 578, t(kStrAboutLegal), kMuted);
 }
 
+std::string App::play_counts() const {
+  return format("%s : %d   %s : %d   ", t(kStrPlayShown), player_.shown(), t(kStrPlayDropped), player_.dropped()) +
+         (player_.has_sound() ? format("%s : %d", t(kStrPlayGaps), player_.sound_gaps()) : std::string(t(kStrPlaySilent)));
+}
+
 bool App::video_frame(FrameQueue::Frame* out) {
   picture_ = player_.active() && player_.frame(now_, out);
   return picture_;
@@ -533,9 +539,9 @@ bool App::video_frame(FrameQueue::Frame* out) {
 void App::draw(DrawList* l) {
   l->clear();
   if (player_.active()) {
-    l->round_rect(kMarginX, 640, 520, 44, 10, rgb(0x0B0A14, 0.75f));
+    l->round_rect(kMarginX, 640, 640, 44, 10, rgb(0x0B0A14, 0.75f));
     l->text(kFontSmall, kMarginX + 18, 649,
-            picture_ ? format("%s : %d   %s : %d", t(kStrPlayShown), player_.shown(), t(kStrPlayDropped), player_.dropped())
+            picture_ ? play_counts()
                      : std::string(t(kStrVidRunning)), kText);
     return;
   }

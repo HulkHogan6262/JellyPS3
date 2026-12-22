@@ -18,7 +18,8 @@ CFW, Wi-Fi and other models are not tested.
 | TLS 1.2 and 1.3, HTTP | Works; fast enough for video with ChaCha20 only | [console] |
 | H.264 decoding by the system library (`cellVdec`, on SPUs) | Works at 720p and 1080p, fast enough for both | [console] |
 | MPEG-2 decoding | Same library, used by Movian | [source] |
-| AAC, AC3, MP3, FLAC decoding | Software (FFmpeg); PSL1GHT has no `adec` header | [source] |
+| AAC decoding | Software, FFmpeg 8.1 with AltiVec; load on a console to be measured | [run] |
+| AC3, E-AC3, MP3, FLAC decoding | Compiled in, not tried yet | [built] |
 | HEVC, VP9, AV1, HDR | Not on this hardware: server transcoding | [source] |
 | IPv6 | Not with PSL1GHT's socket API | [source] |
 
@@ -140,3 +141,8 @@ Version 0.5.0, done on the HEN console, no picture dropped:
 
 15. Video tab, Square: the 1080p clip plays for 20 s (it jumps back every 2 s, that is the clip);
     movement regular, colours clean, no tearing. Note the pictures shown (480 at most) and dropped.
+
+Version 0.6.0, not done yet:
+
+16. Video tab, Square: a steady tone, and a beep at the same time as the white flash, each second.
+    A very short click when the clip starts again is expected. Note the three counters.

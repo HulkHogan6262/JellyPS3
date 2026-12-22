@@ -1,4 +1,5 @@
 #!/bin/sh
+# A white square flashes with the beep, at each second: they must be simultaneous.
 # Generates the two original clips of the video tests and their expected checksum:
 # the XOR of the CRC-32 of each picture (visible area, YUV 4:2:0), whatever their order.
 # The files are committed: another x264 version gives other bytes.
@@ -7,7 +8,7 @@ cd "$(dirname "$0")/.."
 out=assets/video
 mkdir -p $out
 gen() {
-  ffmpeg -v error -y -f lavfi -i "testsrc2=size=$1:rate=24,noise=alls=12:allf=t" \
+  ffmpeg -v error -y -f lavfi -i "testsrc2=size=$1:rate=24,noise=alls=12:allf=t,drawbox=x=iw/3:y=ih/3:w=iw/3:h=ih/3:color=white:t=fill:enable='lt(mod(t,1),0.08)'" \
     -f lavfi -i "sine=frequency=440:beep_factor=4:sample_rate=48000" -t 2 \
     -pix_fmt yuv420p -c:v libx264 -preset medium -profile:v high -level "$3" -b:v "$2" -maxrate "$2" \
     -bufsize "$2" -bf 2 -refs 4 -g 48 -x264-params aud=1:slices=4 \

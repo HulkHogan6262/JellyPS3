@@ -69,8 +69,8 @@
   X(ErrClock, "Check the date and time of the console", "Vérifiez la date et l'heure de la console") \
   X(ErrProtocol, "The connection was interrupted", "La connexion a été interrompue")           \
   X(HintVideo, "Test the decoder", "Tester le décodeur")                                       \
-  X(VidIntro, "Measures how fast this console decodes H.264, or plays a 1080p clip.",        \
-    "Mesure la vitesse de décodage H.264 de la console, ou lit un extrait 1080p.")  \
+  X(VidIntro, "Measures how fast this console decodes H.264, or plays a 1080p clip with sound.",        \
+    "Mesure la vitesse de décodage H.264 de la console, ou lit un extrait 1080p avec du son.")  \
   X(VidRunning, "Decoding... a few seconds.", "Décodage... quelques secondes.")                \
   X(Vid720, "H.264 720p, 4 Mbit/s", "H.264 720p, 4 Mbit/s")                                    \
   X(Vid1080, "H.264 1080p, 10 Mbit/s", "H.264 1080p, 10 Mbit/s")                               \
@@ -89,6 +89,8 @@
   X(HintPlayClip, "Play 1080p", "Lire en 1080p")                                               \
   X(PlayResult, "Last playback", "Dernière lecture")                                           \
   X(PlayShown, "Pictures shown", "Images affichées")                                           \
+  X(PlayGaps, "sound gaps", "coupures du son")                                                 \
+  X(PlaySilent, "no sound", "pas de son")                                                      \
   X(PlayDropped, "dropped", "perdues")                                                         \
   X(Keyboard, "Keyboard", "Clavier")                                                           \
   X(ErrKeyboard, "The console refused to open it", "La console a refusé de l'ouvrir")          \

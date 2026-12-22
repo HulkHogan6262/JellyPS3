@@ -19,6 +19,7 @@ volatile bool g_running = true;
 volatile bool g_xmb_open = false;
 
 SystemKeyboard g_keyboard;
+const int kKeyboardTries = 30;
 
 void on_sysutil(u64 status, u64, void*) {
   g_keyboard.on_event(status);
@@ -94,13 +95,25 @@ int main() {
     PadState pad;
     app.start(display);
     bool reported = false;
+    TextRequest request;
+    int keyboard_tries = 0;
     while (g_running) {
       sysUtilCheckCallback();
       read_pad(&pad);
-      TextRequest request;
       std::string text;
       bool accepted;
-      if (app.take_text_request(&request) && !g_keyboard.open(request)) LOGE("no keyboard");
+      if (app.take_text_request(&request)) keyboard_tries = 1;
+      if (keyboard_tries) {
+        // The keyboard may still be closing after the previous question: insist for half a second.
+        const s32 e = g_keyboard.open(request, keyboard_tries > kKeyboardTries / 2);
+        if (e == 0) {
+          keyboard_tries = 0;
+        } else if (keyboard_tries++ == kKeyboardTries) {
+          keyboard_tries = 0;
+          LOGE("cannot open the keyboard (%08x)", unsigned(e));
+          app.text_unavailable(uint32_t(e));
+        }
+      }
       if (g_keyboard.take_result(&accepted, &text)) {
         app.text_entered(accepted, text);
         wipe(&text);

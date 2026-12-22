@@ -36,6 +36,7 @@ Run `make test` and `make test-ps3` before committing. The version lives in `Mak
 - `rename` may not overwrite: use `write_file_atomic` / `recover_file`.
 - PSL1GHT declares some `void` system calls as `s32` (`gcmGetConfiguration`): check before
   testing a result.
+- RPCS3 opens the system keyboard with any settings; a console may refuse them: see `osk.cpp`.
 - `ioPadGetData` returns `len == 0` when nothing changed; keep the previous state.
 - Keep the render target `A8R8G8B8` (see `rsx_renderer.cpp`).
 - stdout is fully buffered on the console: `fflush` after `printf`.

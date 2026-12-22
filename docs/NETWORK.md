@@ -39,8 +39,9 @@ as a PS3 program in RPCS3.
 
 ## Cipher order
 
-ChaCha20-Poly1305 is offered first. In RPCS3 it decrypts about 12 times faster than AES-GCM (92
-against 7 MB/s); the ratio on a real PPU is measured by the Account tab and still to be confirmed.
+ChaCha20-Poly1305 is offered first. On a real PS3 it decrypts 43.6 MB/s, against 1.7 MB/s for
+AES-GCM with 128 or 256-bit keys: 25 times faster. A server that imposes AES limits the
+console to about 14 Mbit/s, with the processor fully busy.
 All of mbedTLS's ciphers remain offered, and a server may impose its own order.
 
 ## Certificates

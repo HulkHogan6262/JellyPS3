@@ -20,17 +20,14 @@ static void copy_utf16(const std::string& s, u16* out, size_t capacity) {
   out[w.size()] = 0;
 }
 
-bool SystemKeyboard::open(const TextRequest& request) {
-  if (state_ != kClosed) return false;
+s32 SystemKeyboard::open(const TextRequest& request, bool fallback) {
+  if (state_ != kClosed) return -1;
   copy_utf16(request.title, title_, kMaxText);
   copy_utf16(request.initial, initial_, kMaxText);
   memset(result_, 0, sizeof result_);
   // Taken from our 209 MB, only while the keyboard is open.
   s32 e = sysMemContainerCreate(&container_, 4 * 1024 * 1024);
-  if (e != 0) {
-    LOGE("no memory for the keyboard (%08x)", unsigned(e));
-    return false;
-  }
+  if (e != 0) return e;
   oskInputFieldInfo field;
   memset(&field, 0, sizeof field);
   field.message = title_;
@@ -39,15 +36,24 @@ bool SystemKeyboard::open(const TextRequest& request) {
   oskParam param;
   memset(&param, 0, sizeof param);
   param.prohibitFlags = OSK_PROHIBIT_RETURN;
+  // RPCS3 accepts anything here; a console may not. DEFAULT and PASSWORD with both key
+  // layouts is what Movian uses on real consoles.
+  s32 layouts = OSK_10KEY_PANEL | OSK_FULLKEY_PANEL;
   switch (request.kind) {
     case TextRequest::kUrl:
       param.allowedPanels = OSK_PANEL_TYPE_URL | OSK_PANEL_TYPE_ALPHABET | OSK_PANEL_TYPE_NUMERAL;
       param.firstViewPanel = OSK_PANEL_TYPE_URL;
       param.prohibitFlags |= OSK_PROHIBIT_SPACE;
+      layouts = OSK_FULLKEY_PANEL;
       break;
     case TextRequest::kName:
       param.allowedPanels = OSK_PANEL_TYPE_DEFAULT;
       param.firstViewPanel = OSK_PANEL_TYPE_DEFAULT;
+      if (fallback) {
+        param.allowedPanels = OSK_PANEL_TYPE_URL | OSK_PANEL_TYPE_ALPHABET | OSK_PANEL_TYPE_NUMERAL;
+        param.firstViewPanel = OSK_PANEL_TYPE_ALPHABET;
+        layouts = OSK_FULLKEY_PANEL;
+      }
       break;
     case TextRequest::kPassword:  // hides what is typed
       param.allowedPanels = OSK_PANEL_TYPE_PASSWORD;
@@ -55,19 +61,20 @@ bool SystemKeyboard::open(const TextRequest& request) {
       break;
   }
   oskSetInitialInputDevice(OSK_DEVICE_PAD);
-  oskSetKeyLayoutOption(OSK_FULLKEY_PANEL);
+  oskSetKeyLayoutOption(layouts);
   oskSetLayoutMode(OSK_LAYOUTMODE_HORIZONTAL_ALIGN_CENTER | OSK_LAYOUTMODE_VERTICAL_ALIGN_CENTER);
   e = oskLoadAsync(container_, &param, &field);
   if (e != 0) {
-    LOGE("cannot open the keyboard (%08x)", unsigned(e));
     sysMemContainerDestroy(container_);
-    return false;
+    return e;
   }
   state_ = kOpen;
-  return true;
+  LOGI("keyboard: requested (kind %d%s)", int(request.kind), fallback ? ", fallback" : "");
+  return 0;
 }
 
 void SystemKeyboard::on_event(u64 status) {
+  if (status == SYSUTIL_OSK_LOADED) LOGI("keyboard: loaded");
   if (status == SYSUTIL_OSK_INPUT_CANCELED && state_ == kOpen) {
     oskAbort();
   } else if (status == SYSUTIL_OSK_DONE && state_ == kOpen) {

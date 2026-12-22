@@ -146,6 +146,10 @@ TEST(app_server_address) {
     app.update(pad(kSquare), 1000);
     CHECK(app.take_text_request(&q) && q.kind == TextRequest::kUrl && !q.title.empty());
     CHECK(!app.take_text_request(&q));
+    app.text_unavailable(0x8002B501);  // shown, and the user can try again
+    app.update(pad(0), 2000);
+    app.update(pad(kSquare), 3000);
+    CHECK(app.take_text_request(&q));
     CHECK(!app.set_server("not an address"));
     CHECK(app.set_server("127.0.0.1:1/jelly/"));
     app.text_entered(false, "https://other");  // cancelled

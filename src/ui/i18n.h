@@ -67,6 +67,8 @@
   X(ErrCertificate, "The server's certificate is not valid", "Le certificat du serveur n'est pas valide") \
   X(ErrClock, "Check the date and time of the console", "Vérifiez la date et l'heure de la console") \
   X(ErrProtocol, "The connection was interrupted", "La connexion a été interrompue")           \
+  X(Keyboard, "Keyboard", "Clavier")                                                           \
+  X(ErrKeyboard, "The console refused to open it", "La console a refusé de l'ouvrir")          \
   X(ErrCancelled, "Cancelled", "Annulé")                                                       \
   X(ErrRedirect, "The server sends elsewhere: enter its final address",                        \
     "Le serveur renvoie ailleurs : saisissez son adresse finale")                              \

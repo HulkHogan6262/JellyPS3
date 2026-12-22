@@ -15,7 +15,7 @@ CFW, Wi-Fi and other models are not tested.
 | Native UI on the RSX | Feasible, 60 FPS | [console] |
 | Persistent storage in the title's directory | Feasible | [console] |
 | Secure random source | Available: `sysGetRandomNumber` | [console] |
-| TLS 1.2 and 1.3, HTTP | Works; bulk decryption speed to be measured | [console] / [open] |
+| TLS 1.2 and 1.3, HTTP | Works; fast enough for video with ChaCha20 only | [console] |
 | Hardware H.264 and MPEG-2 decoding | Exposed by PSL1GHT, used by Movian | [source] |
 | AAC, AC3, MP3, FLAC decoding | Software (FFmpeg); PSL1GHT has no `adec` header | [source] |
 | HEVC, VP9, AV1, HDR | Not on this hardware: server transcoding | [source] |
@@ -50,8 +50,11 @@ work, without an advantage here; the firmware's own `libssl` is what we must avo
 - On the console, TLS 1.3 to a server behind Cloudflare: about 250 ms for the first request
   (name, TCP, handshake), 40 ms for the next ones on the same connection. [console]
 
-**Open:** decryption throughput on a real PPU, which decides whether video can be streamed over
-HTTPS. The Account tab measures it (RPCS3 timings mean nothing).
+- Decryption on the console: ChaCha20-Poly1305 43.6 MB/s, AES-128-GCM and AES-256-GCM 1.7 MB/s.
+  Download through Cloudflare: 4.7 MB/s, about 39 Mbit/s. [console]
+
+A 10 Mbit/s video over ChaCha20 costs about 3 % of the PPU's time; over AES-GCM, about 70 %.
+Playback over HTTPS is therefore feasible only when the server accepts ChaCha20.
 
 **HTTP:** libcurl 8.24 builds unmodified with a hand-written `curl_config.h`. PSL1GHT needs two
 adaptations, both in that file: non-blocking sockets through `SO_NBIO`, and `poll` instead of
@@ -106,7 +109,8 @@ Done on the HEN console: 1 to 9. Repeat on CFW and with each release.
    the TLS version and the response time appear. Try it over Wi-Fi and over cable.
 9. Cancel the keyboard, then open it again.
 
-Version 0.3.0, not done yet:
+Version 0.3.0: 10 and 13 done on the HEN console; 11 failed (Square did nothing), to repeat with
+0.3.1; 12 not reported.
 
 10. Account tab: Cross shows a Quick Connect code; enter it on another device; your name appears.
 11. SELECT signs out; Square signs in with name and password; the password is hidden while typed.

@@ -100,6 +100,7 @@ void App::ask(TextRequest::Kind kind, StringId title, const std::string& initial
   text_.title = t(title);
   text_.initial = initial;
   want_text_ = true;
+  keyboard_error_ = 0;
 }
 
 bool App::take_text_request(TextRequest* out) {
@@ -108,6 +109,8 @@ bool App::take_text_request(TextRequest* out) {
   *out = text_;
   return true;
 }
+
+void App::text_unavailable(uint32_t error) { keyboard_error_ = error; }
 
 void App::text_entered(bool accepted, const std::string& text) {
   if (!accepted) return;
@@ -322,6 +325,7 @@ void App::draw_network(DrawList* l) {
     row(l, y, kStrNetResult, t(kStrNetBadAddress), kBad);
     return;
   }
+  if (keyboard_error_) y = row(l, y, kStrKeyboard, t(kStrErrKeyboard) + format("  (%08X)", unsigned(keyboard_error_)), kBad);
   if (net_.activity == kActCheck) {
     row(l, y, kStrNetResult, t(kStrChecking), kMuted);
     return;
@@ -365,6 +369,7 @@ void App::draw_account(DrawList* l) {
     row(l, y, kStrAccState, t(net_.activity == kActMeasure ? kStrAccMeasuring : kStrAccConnecting), kMuted);
     return;
   }
+  if (keyboard_error_) y = row(l, y, kStrKeyboard, t(kStrErrKeyboard) + format("  (%08X)", unsigned(keyboard_error_)), kBad);
   // Cancelling is not an error to report.
   if (!net_.account.ok() && !(net_.account.error == kApiHttp && net_.account.http == kHttpCancelled))
     y = row(l, y, kStrAccState, error_text(net_.account), kBad);

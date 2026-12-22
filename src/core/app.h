@@ -38,6 +38,7 @@ class App {
 
   // The platform polls this, shows its keyboard, and answers with text_entered().
   bool take_text_request(TextRequest* out);
+  void text_unavailable(uint32_t error);  // the keyboard did not open
   void text_entered(bool accepted, const std::string& text);
 
   // For tests and screenshots.
@@ -76,6 +77,7 @@ class App {
   Online online_;
   OnlineState net_;  // this frame's snapshot
   bool bad_address_, want_text_;
+  uint32_t keyboard_error_ = 0;
   TextRequest text_;         // what is being asked
   std::string user_typed_;
   platform::NetworkInfo net_info_;

@@ -10,7 +10,9 @@
 class SystemKeyboard {
  public:
   SystemKeyboard();
-  bool open(const TextRequest& request);
+  // `fallback` uses the panels of the server address, which a HEN console accepts;
+  // never for a password, which would be readable on screen. Returns 0 or the system's error.
+  s32 open(const TextRequest& request, bool fallback);
   bool is_open() const { return state_ != kClosed; }
   void on_event(u64 status);  // from the sysutil callback
   // True once after the keyboard closed; *accepted is false if it was cancelled.

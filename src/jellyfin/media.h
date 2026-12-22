@@ -50,6 +50,12 @@ struct MediaItem {
   bool playable() const { return type == kMediaMovie || type == kMediaEpisode || type == kMediaVideo; }
 };
 
+// A part of a film that can be skipped, as found by a plugin of the server such as Intro Skipper.
+struct Segment {
+  enum Type { kIntro, kRecap, kCommercial, kPreview, kOutro } type;
+  uint32_t start, end;  // ms
+};
+
 // One list of the server.
 struct MediaList {
   enum Kind { kViews, kResume, kNextUp, kLatest, kLibrary, kSearch, kSeasons, kEpisodes } kind;

@@ -472,6 +472,60 @@ ApiResult JellyfinApi::report(const Session& session, Report what, const std::st
   return send(q, &r);
 }
 
+bool JellyfinApi::parse_segments(const std::string& body, std::vector<Segment>* out) {
+  out->clear();
+  const Json j(body);
+  const cJSON* list = child(j.root(), "Items");
+  if (!cJSON_IsArray(list)) return false;
+  static const struct { const char* name; Segment::Type type; } types[] = {
+      {"Intro", Segment::kIntro}, {"Recap", Segment::kRecap}, {"Commercial", Segment::kCommercial}, {"Preview", Segment::kPreview}, {"Outro", Segment::kOutro}};
+  for (const cJSON* i = list->child; i && out->size() < 50; i = i->next) {
+    const std::string type = Json::text(i, "Type");
+    const double start = Json::number(i, "StartTicks") / 1e4, end = Json::number(i, "EndTicks") / 1e4;
+    // Written so that a value that is not a number is refused too.
+    if (!(start >= 0 && end >= start + 3000 && end < 4e9)) continue;  // shorter: not worth a restart
+    for (const auto& t : types)
+      if (type == t.name) out->push_back(Segment{t.type, uint32_t(start), uint32_t(end)});
+  }
+  std::sort(out->begin(), out->end(), [](const Segment& a, const Segment& b) { return a.start < b.start; });
+  return true;
+}
+
+ApiResult JellyfinApi::segments(const Session& session, const std::string& item, std::vector<Segment>* out) {
+  out->clear();
+  ApiResult result;
+  if (session.server != server_ || !plain_token(item)) {
+    result.error = kApiSession;
+    return result;
+  }
+  HttpRequest q = request("/MediaSegments/" + item, session.token);
+  q.connect_timeout_ms = q.timeout_ms = 3000;  // like report()
+  HttpResponse r;
+  result = send(q, &r);
+  if (result.ok() && !parse_segments(r.body, out)) result.error = kApiServer;
+  return result;
+}
+
+ApiResult JellyfinApi::next_episode(const Session& session, const MediaItem& episode, MediaItem* out) {
+  *out = MediaItem();
+  ApiResult result;
+  if (session.server != server_ || !plain_token(episode.id) || !plain_token(episode.series_id)) {
+    result.error = kApiSession;
+    return result;
+  }
+  HttpRequest q = request("/Shows/" + episode.series_id + "/Episodes?isMissing=false&limit=2&startItemId=" + episode.id +
+                          "&userId=" + session.user_id + "&enableImageTypes=Primary,Backdrop,Thumb&imageTypeLimit=1", session.token);
+  q.connect_timeout_ms = q.timeout_ms = 3000;
+  HttpResponse r;
+  result = send(q, &r);
+  std::vector<MediaItem> found;
+  int total;
+  if (result.ok() && !parse_items(r.body, &found, &total)) result.error = kApiServer;
+  // Anything else would play the same one again, or a wrong one.
+  if (result.ok() && found.size() == 2 && found[0].id == episode.id && found[1].playable()) *out = found[1];
+  return result;
+}
+
 ApiResult JellyfinApi::measure_speed(const Session& session, uint32_t bytes, float* mb_per_s) {
   *mb_per_s = 0;
   ApiResult result;

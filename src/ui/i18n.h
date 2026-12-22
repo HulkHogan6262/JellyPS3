@@ -176,7 +176,19 @@
   X(HintResume, "Resume", "Reprendre") \
   X(HintPause, "Pause", "Pause") \
   X(HintStop, "Stop", "Stop") \
-  X(HintTracks, "Tracks", "Langues") \
+  X(Yes, "yes", "oui") \
+  X(No, "no", "non") \
+  X(SkipIntro, "Skip the intro", "Passer l'intro") \
+  X(SkipRecap, "Skip the recap", "Passer le résumé") \
+  X(SkipCommercial, "Skip the commercials", "Passer la pub") \
+  X(SkipPreview, "Skip the preview", "Passer l'aperçu") \
+  X(SkipOutro, "Skip the credits", "Passer le générique") \
+  X(NextCredits, "Watch the credits", "Voir le générique") \
+  X(NextStill, "Still there?", "Toujours là ?") \
+  X(OptPlayback, "Playback", "Lecture") \
+  X(OptSkipIntro, "Skip intros by itself", "Passer les intros tout seul") \
+  X(OptNext, "Play the next episode by itself", "Enchaîner les épisodes") \
+  X(HintTracks, "Options", "Options") \
   X(HintChoose, "Choose", "Choisir") \
   X(VidQuality, "Conversion quality", "Qualité des conversions") \
   X(TracksAudio, "Audio", "Audio") \

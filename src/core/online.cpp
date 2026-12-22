@@ -135,6 +135,7 @@ bool Online::play(const std::string& item, ByteQueue* out, uint32_t start_ms, bo
     again_ = again;
     options_ = options;
     new_tracks_ = false;
+    if (!again) new_extras_ = false;
   }
   position_ms_ = start_ms;
   paused_ = showing_ = again_next_ = false;
@@ -145,6 +146,35 @@ void Online::progress(uint32_t ms, bool paused) {
   position_ms_ = ms;
   paused_ = paused;
   showing_ = true;
+}
+
+bool Online::take_extras(PlayExtras* out) {
+  platform::Lock lock(mutex_);
+  if (!new_extras_) return false;
+  new_extras_ = false;
+  *out = extras_;
+  return true;
+}
+
+// On the connection of the reports, and like them within the reserve of the player.
+void Online::ask_extras() {
+  if (!extras_tries_ || !reporter_ || !playing_.told || platform::time_us() < extras_us_) return;
+  extras_tries_--;
+  JellyfinApi api(reporter_, playing_.session.server, device_id_, &cancel_);
+  PlayExtras x;
+  x.item = playing_.item;
+  const ApiResult a = api.segments(playing_.session, x.item, &x.segments);
+  ApiResult b;
+  if (film_.type == kMediaEpisode && !film_.series_id.empty() && a.error != kApiHttp) b = api.next_episode(playing_.session, film_, &x.next);
+  if (a.error == kApiHttp || b.error == kApiHttp) {
+    extras_us_ = platform::time_us() + 5000000;
+    if (extras_tries_ || cancel_) return;
+  }
+  extras_tries_ = 0;
+  LOGI("film: %d segments, %s", int(x.segments.size()), x.next.id.empty() ? "nothing next" : "an episode next");
+  platform::Lock lock(mutex_);
+  extras_ = x;
+  new_extras_ = true;
 }
 
 bool Online::take_tracks(PlayTracks* out) {
@@ -629,6 +659,15 @@ JellyfinApi::Choice Online::choose(const PlayOptions& o) {
   t.direct = film_.direct;
   t.audio = audio_ = o.audio == PlayOptions::kServer ? film_.audio_index : o.audio;
   t.subtitle = o.subtitle == PlayOptions::kServer ? film_.subtitle_index : o.subtitle;
+  if (o.alike) {
+    const auto like = [](const std::vector<Track>& tracks, const std::string& title, int other) {
+      for (const Track& k : tracks)
+        if (k.title == title) return k.index;
+      return other;
+    };
+    if (o.audio == PlayOptions::kServer) t.audio = audio_ = like(t.audios, o.audio_title, t.audio);
+    if (o.subtitle == PlayOptions::kServer) t.subtitle = o.subtitle_title.empty() ? -1 : like(t.subtitles, o.subtitle_title, t.subtitle);
+  }
   const Track* s = t.find_subtitle(t.subtitle);
   if (!s) t.subtitle = -1;
   JellyfinApi::Choice c;
@@ -648,6 +687,7 @@ JellyfinApi::Choice Online::choose(const PlayOptions& o) {
 void Online::while_playing() {
   report_if_due();
   if (!cancel_) poll_subtitles();
+  if (!cancel_) ask_extras();
 }
 
 void Online::run_play(JellyfinApi* api) {
@@ -673,6 +713,8 @@ void Online::run_play(JellyfinApi* api) {
     if (!again || film_.id != p.item) {
       film_ = MediaItem();
       r = api->details(p.session, p.item, &film_);
+      extras_tries_ = 3;
+      extras_us_ = 0;
       wanted_ = -1;
       poll_subtitles();  // forgets those of the film before
     }

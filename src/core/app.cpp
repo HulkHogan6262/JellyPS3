@@ -251,14 +251,8 @@ void App::update(const PadState& pad, uint64_t now) {
     switch (browser_.update(hit, nav, net_, &online_)) {
       case Browser::kPlay:
         if (!display_.picture_memory) break;
-        film_ = Film();
-        film_.id = browser_.play_id();
-        film_.name = browser_.play_name();
-        film_.length_ms = browser_.play_length() * 1000;
-        film_.start_ms = film_.position_ms = browser_.play_start() * 1000;
-        film_.shown_until = now + kBarUs;
-        film_.options.small = small_video();
-        watching_ = want_play_ = true;
+        in_a_row_ = 0;
+        start_film();
         if (net_.activity != kActNone) online_.cancel();
         try_play();
         break;
@@ -629,12 +623,30 @@ void App::play_from(uint32_t ms) {
   film_.start_ms = film_.position_ms = ms;
   film_.again = true;
   film_.retry_at = 0;
+  film_.segment = -1;  // until the film is there
+  film_.offering = false;
   want_play_ = true;
+}
+
+void App::start_film() {
+  film_ = Film();
+  film_.id = browser_.play_id();
+  film_.name = browser_.play_name();
+  film_.length_ms = browser_.play_length() * 1000;
+  film_.start_ms = film_.position_ms = browser_.play_start() * 1000;
+  film_.shown_until = now_ + kBarUs;
+  film_.options.small = small_video();
+  watching_ = want_play_ = true;
 }
 
 void App::leave_film() {
   if (!watching_) return;
-  watching_ = want_play_ = false;
+  if (!film_.over) stop_film();
+  watching_ = false;
+}
+
+void App::stop_film() {
+  want_play_ = false;
   played_ = true;
   // In this order: the player and the network thread may both be waiting on the stream.
   stream_.cancel();
@@ -642,6 +654,66 @@ void App::leave_film() {
   player_.stop();
   streaming_ = picture_ = false;
   browser_.watched(film_.position_ms / 1000);
+}
+
+void App::start_next(bool by_itself) {
+  in_a_row_ = by_itself ? in_a_row_ + 1 : 0;
+  if (!film_.over) {
+    // Credits left out are no reason to propose this episode again.
+    film_.position_ms = film_.length_ms;
+    online_.progress(film_.position_ms, false);
+    stop_film();
+  }
+  PlayOptions options;
+  options.alike = film_.have_tracks;
+  for (const Track& a : film_.tracks.audios)
+    if (a.index == film_.tracks.audio) options.audio_title = a.title;
+  if (const Track* s = film_.tracks.find_subtitle(film_.tracks.subtitle)) options.subtitle_title = s->title;
+  options.small = small_video();
+  browser_.play_next(MediaItem(film_.next));
+  start_film();
+  film_.options = options;
+}
+
+void App::skip(const Segment& s) {
+  if (ends_film(s)) {
+    film_.position_ms = film_.length_ms;
+    online_.progress(film_.position_ms, false);
+    leave_film();
+    return;
+  }
+  const uint32_t last = film_.length_ms > 5000 ? film_.length_ms - 5000 : 0;
+  play_from(film_.length_ms ? std::min(s.end, last) : s.end);
+}
+
+bool App::update_segments(uint32_t hit) {
+  const uint32_t at = film_.position_ms;
+  int found = -1;
+  for (size_t i = 0; i < film_.segments.size() && found < 0; i++) {
+    const Segment& s = film_.segments[i];
+    // Not for the last second: the film would restart to win nothing.
+    if (at >= s.start && (at + 1000 < s.end || ends_film(s))) found = int(i);
+  }
+  if (found != film_.segment) {
+    film_.segment = found;
+    film_.segment_until = now_ + 2 * kBarUs;
+  }
+  const bool offering = found >= 0 && ends_film(film_.segments[found]) && !film_.next.id.empty() && !film_.refused;
+  if (offering && !film_.offering) film_.next_ms = std::min(at + 10000, film_.length_ms);
+  film_.offering = offering;
+  if (offering) {
+    const bool due = goes_on() && at >= film_.next_ms;
+    if (!due && !(hit & (kCross | kSquare))) return false;
+    start_next(!(hit & (kCross | kSquare)));
+    return true;
+  }
+  if (found < 0) return false;
+  const Segment s = film_.segments[found];
+  const bool alone = s.type == Segment::kIntro && config_.get_int("skip_intro", 0) != 0 && !film_.skipped[found];
+  if (!alone && !(hit & kSquare)) return false;
+  film_.skipped[found] = true;
+  skip(s);
+  return true;
 }
 
 void App::set_small_video(bool small) {
@@ -666,6 +738,10 @@ std::vector<App::TrackRow> App::track_rows() const {
     rows.push_back({TrackRow::kQuality, 0, "1080p", !film_.options.small});
     rows.push_back({TrackRow::kQuality, 1, t(kStrQuality720), film_.options.small});
   }
+  const bool skip = config_.get_int("skip_intro", 0) != 0, next = config_.get_int("next_episode", 1) != 0;
+  rows.push_back({TrackRow::kTitle, 0, t(kStrOptPlayback), false});
+  rows.push_back({TrackRow::kSkipIntro, !skip, std::string(t(kStrOptSkipIntro)) + " : " + t(skip ? kStrYes : kStrNo), skip});
+  rows.push_back({TrackRow::kNextEpisode, !next, std::string(t(kStrOptNext)) + " : " + t(next ? kStrYes : kStrNo), next});
   return rows;
 }
 
@@ -685,6 +761,9 @@ void App::update_tracks(uint32_t hit, uint32_t nav) {
   if (to >= 0 && to < n) film_.row = to;
   if (film_.row >= n || (hit & (kCircle | kTriangle))) {
     film_.choosing = false;
+  } else if ((hit & kCross) && (rows[film_.row].kind == TrackRow::kSkipIntro || rows[film_.row].kind == TrackRow::kNextEpisode)) {
+    config_.set_int(rows[film_.row].kind == TrackRow::kSkipIntro ? "skip_intro" : "next_episode", rows[film_.row].value);
+    save();
   } else if (hit & kCross) {
     film_.choosing = false;
     if (!rows[film_.row].chosen) choose_track(rows[film_.row]);
@@ -751,6 +830,24 @@ void App::update_film(uint32_t hit, uint32_t nav) {
     update_tracks(hit, nav);
     hit = nav = 0;  // the film goes on behind the list
   }
+  if (hit | nav) in_a_row_ = 0;
+  PlayExtras extras;
+  if (online_.take_extras(&extras) && extras.item == film_.id) {
+    film_.segments.swap(extras.segments);
+    film_.skipped.assign(film_.segments.size(), false);
+    film_.next = extras.next;
+  }
+  if (film_.over && net_.signed_in) {
+    if (hit & kCircle) leave_film();
+    else if (hit & (kCross | kSquare)) start_next(false);
+    else if (film_.over_until && now_ >= film_.over_until) start_next(true);
+    return;
+  }
+  if ((hit & kCircle) && film_.offering && net_.signed_in) {  // the credits, then
+    film_.refused = true;
+    film_.offering = false;
+    hit &= ~uint32_t(kCircle);
+  }
   if ((hit & kCircle) || !net_.signed_in) {
     leave_film();
     return;
@@ -761,6 +858,7 @@ void App::update_film(uint32_t hit, uint32_t nav) {
     film_.lost = false;
     film_.tries = 0;
     if (film_.position_ms > film_.start_ms + 60000) film_.retries = 0;
+    if (!film_.seeking && update_segments(hit)) return;
   }
   if (hit) film_.shown_until = now_ + kBarUs;
   if ((hit & kTriangle) && film_.have_tracks) open_tracks();
@@ -804,6 +902,16 @@ void App::update_film(uint32_t hit, uint32_t nav) {
       if (!cut && film_.length_ms && player_.shown()) {
         film_.position_ms = film_.length_ms;
         online_.progress(film_.position_ms, false);
+        if (film_.offering && goes_on()) {
+          start_next(true);
+          return;
+        }
+        if (!film_.next.id.empty() && !film_.refused && config_.get_int("next_episode", 1)) {
+          stop_film();
+          film_.over = true;
+          film_.over_until = goes_on() ? now_ + 10000000 : 0;
+          return;
+        }
       }
       leave_film();
     }
@@ -900,6 +1008,44 @@ void App::draw_tracks(DrawList* l) {
   }
 }
 
+void App::draw_offers(DrawList* l, bool bar) {
+  const auto button = [&](float right, float y, StringId key, const std::string& what) {
+    const float kw = l->text_width(kFontSmall, t(key)) + 20, w = kw + l->text_width(kFontBody, what) + 44;
+    l->round_rect(right - w, y, w, 48, 12, rgb(0x0B0A14, 0.88f));
+    l->round_rect(right - w + 12, y + 9, kw, 30, 8, kAccent);
+    l->text(kFontSmall, right - w + 22, y + 10, t(key), kText);
+    l->text(kFontBody, right - w + kw + 26, y + 6, what, kText);
+    return right - w - 12;
+  };
+  const float right = kLayoutW - kMarginX;
+  if (film_.over || film_.offering) {
+    const MediaItem& n = film_.next;
+    std::string name = n.name;
+    if (n.season >= 0 && n.number >= 0) name = format("S%d E%d  \xE2\x80\xA2  ", n.season, n.number) + name;
+    std::string when;
+    if (goes_on()) {
+      const int64_t left = film_.over ? int64_t(film_.over_until - now_) / 1000 : int64_t(film_.next_ms) - film_.position_ms;
+      when = format("  (%d s)", int(std::max<int64_t>(0, left + 999) / 1000));
+    } else if (film_.over) {
+      l->text(kFontBody, right, 200, t(kStrNextStill), kMuted, kAlignRight);
+    }
+    const float w = film_.over ? kLayoutW - 2 * kMarginX : 560, x = right - w, y = film_.over ? 250 : bar ? 360 : 500;
+    l->round_rect(x, y, w, 90, 14, rgb(0x0B0A14, 0.88f));
+    float text = x + 24;
+    if (const uint8_t* pixels = n.wide.valid() ? images_.get(n.wide) : nullptr) {
+      l->image(pixels, ImageLoader::kSizes[kImageStill].width, ImageLoader::kSizes[kImageStill].height, x + 10, y + 10, 124, 70);
+      text = x + 150;
+    }
+    l->text(kFontSmall, text, y + 12, t(kStrShelfNextUp), kViolet);
+    l->text(kFontBody, text, y + 40, l->fit(kFontBody, name, x + w - 20 - text), kText);
+    button(button(right, y + 100, kStrBtnCircle, t(film_.over ? kStrHintBack : kStrNextCredits)), y + 100, kStrBtnCross, t(kStrHintPlay) + when);
+    return;
+  }
+  if (film_.segment < 0 || film_.seeking || !(bar || now_ < film_.segment_until)) return;
+  static const StringId names[] = {kStrSkipIntro, kStrSkipRecap, kStrSkipCommercial, kStrSkipPreview, kStrSkipOutro};
+  button(right, bar ? 460 : 610, kStrBtnSquare, t(names[film_.segments[film_.segment].type]));
+}
+
 void App::draw_film(DrawList* l) {
   const bool loading = want_play_ || player_.waiting(), paused = player_.active() && player_.paused();
   const bool bar = loading || paused || film_.seeking || now_ < film_.shown_until;
@@ -909,6 +1055,8 @@ void App::draw_film(DrawList* l) {
     draw_tracks(l);
     return;
   }
+  draw_offers(l, bar);
+  if (film_.over) return;
   if (now_ < film_.failed_until) l->text(kFontBody, kLayoutW / 2, kMarginY, t(kStrTracksFailed), kBad, kAlignCenter);
   if (!bar) return;
   l->gradient_v(0, 470, kLayoutW, kLayoutH - 470, rgb(0x080B18, 0), rgb(0x080B18, 0.95f));

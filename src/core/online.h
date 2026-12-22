@@ -47,6 +47,16 @@ struct PlayOptions {
   int audio = kServer, subtitle = kServer;
   bool burn = false;   // even subtitles that are text: the console has no letters for them
   bool small = false;  // converted pictures are 720p at most
+  // After another episode: the tracks with the same titles, where there are.
+  bool alike = false;
+  std::string audio_title, subtitle_title;  // empty subtitle: none
+};
+
+// What is learnt about a film once it plays.
+struct PlayExtras {
+  std::string item;
+  std::vector<Segment> segments;
+  MediaItem next;  // episode; no id: none
 };
 
 struct PlayTracks {
@@ -117,6 +127,7 @@ class Online : public ImageSource {
             const PlayOptions& options = PlayOptions());
   bool take_tracks(PlayTracks* out);        // once after each play(), before the pictures
   void choose_subtitle(int index);          // text ones, or -1: the film goes on meanwhile
+  bool take_extras(PlayExtras* out);        // once per film, some time after its first picture
   bool take_subtitles(Subtitles* out);      // when they arrive, perhaps minutes later
   void progress(uint32_t ms, bool paused);  // each frame, once something is shown
   void stop_playing(bool again);            // `again`: play() follows
@@ -150,6 +161,7 @@ class Online : public ImageSource {
   void report(int what, uint32_t position_ms);
   void report_if_due();
   void poll_subtitles();
+  void ask_extras();
   void while_playing();
   JellyfinApi::Choice choose(const PlayOptions& options);
   static bool on_stream(void* self, const char* data, size_t size);
@@ -171,6 +183,8 @@ class Online : public ImageSource {
   std::atomic<int> subtitle_{-1}, wanted_{-1};  // in use; to fetch as text
   MediaItem film_;             // network thread: what is played
   int audio_ = -1;
+  int extras_tries_ = 0;       // left, for this film
+  uint64_t extras_us_ = 0;
   struct Playing {
     Session session;
     std::string item, id;
@@ -204,6 +218,7 @@ class Online : public ImageSource {
   PlayOptions options_;
   PlayTracks tracks_;
   Subtitles subtitles_;
-  bool new_tracks_ = false, new_subtitles_ = false;
+  PlayExtras extras_;
+  bool new_tracks_ = false, new_subtitles_ = false, new_extras_ = false;
   ByteQueue* stream_ = nullptr;
 };

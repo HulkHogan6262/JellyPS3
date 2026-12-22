@@ -58,6 +58,10 @@ class App {
   void show(Tab tab) { tab_ = tab, settings_ = true; }
   bool watching() const { return watching_; }
   bool lost() const { return film_.lost; }
+  const std::string& film_id() const { return film_.id; }
+  uint32_t film_position() const { return film_.position_ms; }
+  int film_segment() const { return film_.segment; }
+  bool offers_next() const { return film_.offering || film_.over; }
   const Player& player() const { return player_; }
   bool in_settings() const { return settings_; }
   Browser& browser() { return browser_; }
@@ -108,7 +112,7 @@ class App {
   void draw_film(DrawList* l);
   void draw_subtitles(DrawList* l, float bottom);
   struct TrackRow {
-    enum Kind { kTitle, kAudio, kSubtitle, kQuality } kind;
+    enum Kind { kTitle, kAudio, kSubtitle, kQuality, kSkipIntro, kNextEpisode } kind;
     int value;
     std::string text;
     bool chosen;
@@ -173,7 +177,25 @@ class App {
     uint64_t failed_until = 0;  // the message about it
     bool choosing = false;      // the list of tracks is open
     int row = 0;
+    std::vector<Segment> segments;
+    int segment = -1;            // being shown
+    uint64_t segment_until = 0;  // the button to skip it, without the bar
+    std::vector<bool> skipped;   // by themselves: not again if the user goes back
+    MediaItem next;              // no id: none, or not known yet
+    bool offering = false, refused = false;  // the next episode, during the credits
+    uint32_t next_ms = 0;        // place in the film where it starts by itself
+    bool over = false;           // nothing plays any more, the next episode is offered
+    uint64_t over_until = 0;     // when it starts by itself, 0: never
   } film_;
+  int in_a_row_ = 0;             // episodes started without a button being touched
+  bool goes_on() const { return config_.get_int("next_episode", 1) != 0 && in_a_row_ < 4; }
+  void start_film();
+  void stop_film();
+  void start_next(bool by_itself);
+  bool update_segments(uint32_t hit);  // true: this film is over, or goes on from another place
+  void skip(const Segment& segment);
+  bool ends_film(const Segment& s) const { return s.type == Segment::kOutro && film_.length_ms && s.end + 15000 >= film_.length_ms; }
+  void draw_offers(DrawList* l, bool bar);
   bool watching_ = false;
   bool want_play_ = false;    // as soon as the network is free
   bool show_error_ = false;   // of the last playback, until the user moves

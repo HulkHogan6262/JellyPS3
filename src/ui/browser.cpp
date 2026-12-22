@@ -118,6 +118,17 @@ void Browser::play(const MediaItem& i, bool from_start) {
   play_name_ = i.type == kMediaEpisode && !i.series.empty() ? i.series + kDot + i.name : i.name;
 }
 
+void Browser::play_next(const MediaItem& item) {
+  Screen& s = top();
+  if (s.query.kind == MediaQuery::kDetails && s.query.id == play_id_) {  // its page follows
+    s.query.id = item.id;
+    s.item = item;
+    s.title = item.name;
+    s.stale = true;
+  }
+  play(item, false);
+}
+
 void Browser::watched(uint32_t position) {
   const auto update = [&](MediaItem* i) {
     if (i->id != play_id_ || !play_length_) return;

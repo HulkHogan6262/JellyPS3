@@ -85,6 +85,11 @@ class JellyfinApi {
                    uint32_t position_ms, bool paused, int audio = -1, int subtitle = -1);
   // For HttpClient::start(): the server may have to read the whole film to find them.
   HttpRequest subtitles(const Session& session, const std::string& item, int index) const;
+  // Parts that can be skipped, in order. None is not an error: most servers have no plugin for that.
+  ApiResult segments(const Session& session, const std::string& item, std::vector<Segment>* out);
+  static bool parse_segments(const std::string& body, std::vector<Segment>* out);
+  // The one after `episode`, in the next season if need be. `out->id` is empty after the last one.
+  ApiResult next_episode(const Session& session, const MediaItem& episode, MediaItem* out);
   // Downloads random bytes; the rate excludes the time before the first one.
   ApiResult measure_speed(const Session& session, uint32_t bytes, float* mb_per_s);
 

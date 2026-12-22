@@ -1,4 +1,5 @@
 // Sign-in against the real server started by run.py.
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -799,6 +800,33 @@ TEST(api_server_away) {
   close_http();
 }
 
+TEST(api_segments_and_next_episode) {
+  std::vector<Segment> v;
+  CHECK(JellyfinApi::parse_segments("{\"Items\":[{\"Type\":\"Outro\",\"StartTicks\":13000000000,\"EndTicks\":14000000000},"
+                                    "{\"Type\":\"Intro\",\"StartTicks\":0,\"EndTicks\":900000000},{\"Type\":\"Unknown\",\"StartTicks\":0,\"EndTicks\":900000000},"
+                                    "{\"Type\":\"Intro\",\"StartTicks\":50,\"EndTicks\":10},{\"Type\":\"Recap\",\"StartTicks\":-5,\"EndTicks\":1e30},{}]}", &v));
+  CHECK(v.size() == 2 && v[0].type == Segment::kIntro && v[0].start == 0 && v[0].end == 90000 && v[1].type == Segment::kOutro && v[1].start == 1300000);
+  CHECK(!JellyfinApi::parse_segments("", &v) && !JellyfinApi::parse_segments("[]", &v) && v.empty());
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  std::vector<MediaItem> series, seasons, episodes;
+  int total;
+  CHECK(api().items(s, MediaList(MediaList::kSearch, "", "Serie"), &series, &total).ok());
+  const auto is_series = [](const MediaItem& i) { return i.type == kMediaSeries; };
+  const auto found = std::find_if(series.begin(), series.end(), is_series);
+  CHECK(found != series.end());
+  if (found == series.end()) return;
+  CHECK(api().items(s, MediaList(MediaList::kSeasons, found->id), &seasons, &total).ok() && seasons.size() == 2);
+  if (seasons.size() != 2) return;
+  CHECK(api().items(s, MediaList(MediaList::kEpisodes, found->id, seasons[0].id), &episodes, &total).ok() && episodes.size() == 3);
+  if (episodes.size() != 3) return;
+  MediaItem next, last;
+  CHECK(api().next_episode(s, episodes[0], &next).ok() && next.id == episodes[1].id);
+  CHECK(api().next_episode(s, episodes[2], &next).ok() && next.season == 2 && next.number == 1 && next.seconds == 20);  // the next season
+  CHECK(api().next_episode(s, next, &last).ok() && last.id.empty());
+  CHECK(api().segments(s, next.id, &v).ok() && v.empty());  // a real server, without a plugin
+}
+
 // An evening of films, shortened: nothing may be left behind by a playback, a move or a page.
 TEST(api_many_playbacks) {
 #ifdef __PPU__
@@ -863,4 +891,90 @@ TEST(api_many_playbacks) {
   }
   CHECK(d.inside);
 #endif  // on the PC, there is no decoder, and the sanitizer reports leaks
+}
+
+// Three episodes in a row: the intro skipped, the credits left, then the end without any mark.
+TEST(api_binge) {
+#ifdef __PPU__
+  close_http();
+  std::string text;
+  unsigned port = 0, control = 0;
+  CHECK(read_file(data_path("tmp/api-relay.cfg"), &text, 64) && sscanf(text.c_str(), "%u %u", &port, &control) == 2);
+  FontAtlas atlas;
+  CHECK(build_atlas(&atlas));
+  std::string memory(FrameQueue::kMaxFrames * FrameQueue::kFrameSize, 0);
+  std::vector<uint8_t> images(ImageLoader::memory_size());
+  Driver d(atlas);
+  d.real_time = true;
+  App& app = d.app;
+  DisplayInfo display;
+  display.image_memory = images.data();
+  display.picture_memory = &memory[0];
+  display.picture_memory_size = memory.size();
+  remove(data_path("config/settings.cfg").c_str());
+  remove(data_path("config/session.cfg").c_str());
+  app.start(display);
+  const auto until = [&](uint32_t seconds, const std::function<bool()>& what) {
+    const uint64_t limit = platform::time_us() + seconds * 1000000ull;
+    while (platform::time_us() < limit) {
+      if (what()) return true;
+      d.frame(0);
+      FrameQueue::Frame f;
+      if (app.watching()) app.video_frame(&f);
+    }
+    return false;
+  };
+  CHECK(until(10, [&]() { return app.set_server(format("http://127.0.0.1:%u", port)); }));
+  CHECK(until(10, [&]() { return app.online().sign_in(kUser, kPassword); }));
+  CHECK(until(10, [&]() { return app.setup().step() == Setup::kReady; }));
+  d.press(kCross);
+  CHECK(d.arrive(MediaQuery::kHome, 1));
+  d.press(kRight);
+  d.press(kCross);
+  CHECK(d.arrive(MediaQuery::kList, 2));
+  d.press(kCross);
+  CHECK(d.arrive(MediaQuery::kSeries, 3));
+  for (int i = 0; i < 200; i++) d.frame(0);  // the episodes
+  d.press(kSquare);
+  CHECK(d.arrive(MediaQuery::kDetails, 4));
+  d.press(kSquare);  // from the start, if an earlier test left a place; else nothing
+  if (!app.watching()) d.press(kCross);
+  CHECK(until(30, [&]() { return app.player().shown() > 5; }));
+  const std::string first = app.film_id();
+  CHECK(until(10, [&]() { return app.film_segment() >= 0; }) && app.film_position() < 6000);
+  d.press(kSquare);
+  CHECK(app.film_segment() < 0);
+  CHECK(until(20, [&]() { return app.player().shown() == 0; }));
+  CHECK(until(20, [&]() { return app.player().shown() > 5 && app.film_position() >= 8900; }) && app.film_position() < 10500 && app.film_segment() < 0);
+  CHECK(until(20, [&]() { return app.offers_next(); }) && app.film_position() >= 12900 && app.film_position() < 14500);
+  // By itself, at the end.
+  CHECK(until(20, [&]() { return app.film_id() != first; }) && app.watching());
+  CHECK(until(30, [&]() { return app.player().shown() > 5; }));
+  const std::string second = app.film_id();
+  d.press(kRight);  // no marks here: only the end tells
+  CHECK(until(40, [&]() { return app.offers_next(); }) && app.film_id() == second && app.watching());
+  d.press(kCross);
+  CHECK(app.film_id() != second && app.film_id() != first);
+  CHECK(until(30, [&]() { return app.player().shown() > 5; }));
+  d.press(kCircle);
+  CHECK(!app.watching());
+  CHECK(until(20, [&]() { return app.online().state().activity == kActNone && app.browser().ready(); }));
+  Session s;
+  MediaItem a, b;
+  JellyfinApi other(&http(), server(), "another", nullptr);
+  CHECK(other.sign_in(kUser, kPassword, &s).ok());
+  CHECK(other.details(s, first, &a).ok() && a.played && other.details(s, second, &b).ok() && b.played);
+  for (const std::string& id : {first, second}) {  // the other tests count what is left to watch
+    HttpRequest q;
+    q.url = server() + "/UserPlayedItems/" + id + "?userId=" + s.user_id;
+    q.method = "DELETE";
+    q.allow_http = true;
+    q.headers.push_back(std::make_pair("Authorization", "MediaBrowser Client=\"t\", Device=\"t\", DeviceId=\"another\", Version=\"1\", Token=\"" + s.token + "\""));
+    HttpResponse r;
+    http().perform(q, &r);
+    CHECK(r.status == 200);
+  }
+  CHECK(d.inside);
+  close_http();
+#endif
 }

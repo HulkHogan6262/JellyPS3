@@ -42,6 +42,9 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
 - **First launch:** `Setup` stands in for `Browser` while nobody is signed in: language, server, account. Like
   it, it returns wishes to `App`; it starts `Online` actions itself, one at a time, and leaves a screen only
   on their result. `Online::discover` finds local servers and is cancelled by the next action.
+- **Segments and next episode:** `/MediaSegments` and the next episode are asked for on the connection of the
+  reports, after the first picture, so that they never delay a start. Skipping is a seek. `App::Film` holds
+  what is offered; the countdown follows the film, so a pause stops it too.
 - **Server away:** a film that had started is asked for again from its place, after 0, 2, 4... 10 s, for five
   minutes; three refusals by a server that does answer end it. A 401 is confirmed with `/Users/Me` before the
   session is forgotten, since a proxy or one refused item must not sign anyone out.

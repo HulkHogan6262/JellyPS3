@@ -23,6 +23,7 @@ class Browser {
   const std::string& play_name() const { return play_name_; }
   uint32_t play_start() const { return play_start_; }    // seconds
   uint32_t play_length() const { return play_length_; }  // 0: unknown
+  void play_next(const MediaItem& item);  // after the one that was playing
   // The playback stopped there: shown at once, then asked again to the server.
   void watched(uint32_t position);
 

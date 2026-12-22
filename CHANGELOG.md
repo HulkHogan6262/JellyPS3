@@ -1,7 +1,14 @@
 # Changelog
 
-## Next
+## 0.9.6 (unreleased)
 
+- At the end of an episode the next one starts by itself, after ten seconds during which Cross starts it at
+  once and Circle refuses. It keeps the audio and subtitle languages. After four episodes without a button
+  being touched, it waits.
+- Square skips the intro, the recap, the commercials or the credits, when the server knows where they are:
+  Jellyfin 10.10 or later, with a plugin such as Intro Skipper. During the last credits, the next episode is
+  offered; a scene after the credits is not cut.
+- Triangle during a film: intros skipped without asking (off at first), next episode by itself (on).
 - Each playback left about 2 KB of memory behind, through the log. Films opened and moved in twenty times
   now leave the application's own memory as it was.
 - The log says how much memory is left after each playback.

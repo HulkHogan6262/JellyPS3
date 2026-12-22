@@ -31,11 +31,14 @@ image = re.search(r"^JELLYFIN_IMAGE=(.+)$", (root / "scripts/versions.env").read
 
 class Relay:
     """Stands between the application and Jellyfin. A connection to `control` that sends "off" cuts everything
-    and refuses what comes next, as a server that restarts; "on" brings it back."""
+    and refuses what comes next, as a server that restarts; "on" brings it back.
+    It also answers for /MediaSegments/, which a server without a plugin leaves empty, from `segments`:
+    {item: [(type, start, end)]}, in seconds."""
 
     def __init__(self, target):
         self.target, self.open, self.on = target, [], True
         self.lock = threading.Lock()
+        self.segments = {}
         self.control = socket.create_server(("127.0.0.1", 0))
         self.server = socket.create_server(("127.0.0.1", 0))
         self.port = self.server.getsockname()[1]
@@ -54,10 +57,16 @@ class Relay:
             for a, b in ((client, upstream), (upstream, client)):
                 threading.Thread(target=self.copy, args=(a, b), daemon=True).start()
 
-    @staticmethod
-    def copy(a, b):
+    def copy(self, a, b):
         try:
             while piece := a.recv(65536):
+                asked = re.match(rb"GET /MediaSegments/([0-9a-f]+)", piece)  # a request is one small piece
+                if asked:
+                    items = [{"Id": "0" * 32, "ItemId": asked[1].decode(), "Type": t, "StartTicks": int(s * 1e7), "EndTicks": int(e * 1e7)}
+                             for t, s, e in self.segments.get(asked[1].decode(), [])]
+                    body = json.dumps({"Items": items, "TotalRecordCount": len(items), "StartIndex": 0}).encode()
+                    a.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+                    continue
                 b.sendall(piece)
         except OSError:
             pass
@@ -190,6 +199,11 @@ deuxième ligne" > /tmp/fr.srt
     (data / "tmp/api-test.cfg").write_text(base)
     host, port = base.removeprefix("http://").split(":")
     relay = Relay((host, int(port)))
+    for f in found:
+        if f["Type"] == "Episode" and f.get("ParentIndexNumber") == 1 and f.get("IndexNumber") == 1:
+            relay.segments[f["Id"]] = [("Outro", 13, 20), ("Intro", 2, 9)]
+        if f["Name"].startswith("Long"):
+            relay.segments[f["Id"]] = [("Intro", 170, 230), ("Outro", 300, 418)]
     (data / "tmp/api-relay.cfg").write_text(f"{relay.port} {relay.control.getsockname()[1]}")
     os.environ["RELAY_CONTROL"] = f"http://127.0.0.1:{relay.control.getsockname()[1]}"
     if os.environ.get("JELLYPS3_APP"):

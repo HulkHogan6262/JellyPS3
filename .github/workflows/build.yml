@@ -16,6 +16,7 @@ jobs:
       # Same environment as a local container build: see Containerfile.
       - run: docker build -t jellyps3-build -f Containerfile .
       - run: docker run --rm -v "$PWD:/src" jellyps3-build make -j4 test
+      - run: docker run --rm -v "$PWD:/src" jellyps3-build make -j4 test-net
       - run: docker run --rm -v "$PWD:/src" jellyps3-build make -j4 pkg build/ps3/tests.self
       # The tests that need RPCS3 are not run here: it requires the PS3 firmware.
       - uses: actions/upload-artifact@v4

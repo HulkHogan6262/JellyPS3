@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+- HTTPS with TLS 1.2 and 1.3 (curl 8.24, mbedTLS 4.1) and Mozilla's certificate authorities.
+- Optional certificate authority of your own, in `config/ca.pem`.
+- Network tab: connection state, server address typed with the console's keyboard, server check.
+
+Still no sign-in, library or playback.
+
 ## 0.1.0 (unreleased)
 
 First foundation. No network, no Jellyfin, no playback.

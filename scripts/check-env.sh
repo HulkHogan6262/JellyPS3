@@ -4,6 +4,7 @@ PS3DEV=${PS3DEV:-/usr/local/ps3dev}
 missing=()
 need() { command -v "$1" >/dev/null || missing+=("$2"); }
 need g++ gcc-c++; need make make; need curl curl; need sha256sum coreutils; need awk gawk
+need bzip2 bzip2; need xz xz; need python3 python3; need openssl openssl
 status=0
 if [ ${#missing[@]} -gt 0 ]; then
   echo "missing:   sudo dnf install ${missing[*]}"; status=1

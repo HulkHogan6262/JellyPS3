@@ -12,7 +12,7 @@ code, **[open]** still to be proven. Nothing here has run on a physical console 
 | Native UI on the RSX | Feasible, 60 FPS | [run] |
 | Persistent storage in the title's directory | Feasible | [run] |
 | Secure random source | Available: `sysGetRandomNumber` | [run] |
-| TLS 1.2 and 1.3 | Crypto verified, handshake to do | [run] / [open] |
+| TLS 1.2 and 1.3, HTTP | Works, with real servers too; speed on a console unknown | [run] / [open] |
 | Hardware H.264 and MPEG-2 decoding | Exposed by PSL1GHT, used by Movian | [source] |
 | AAC, AC3, MP3, FLAC decoding | Software (FFmpeg); PSL1GHT has no `adec` header | [source] |
 | HEVC, VP9, AV1, HDR | Not on this hardware: server transcoding | [source] |
@@ -41,12 +41,15 @@ exposes 234 MB of its 256. JellyPS3 0.1.0 uses 9.6 MB and 13.5 MB of them at 720
 Others: OpenSSL is much larger and expects a POSIX system; wolfSSL is GPL and would
 work, without an advantage here; the firmware's own `libssl` is what we must avoid.
 
-**Open:** a handshake against real servers, handshake time and AES throughput on a real
-PPU (RPCS3 timings mean nothing), certificate store, behaviour with a wrong clock.
+- Handshakes in TLS 1.2 and 1.3 with local servers and public ones, including a Jellyfin
+  server; expired, untrusted, misnamed and weak certificates are refused, as is TLS 1.0. [run]
 
-**HTTP:** libcurl is the candidate (redirect rules, chunked, ranges, pooling). ps3libraries
-builds the old 7.64 against mbedTLS 2.28; a current version with mbedTLS 4 is to be
-proven in phase 2. HTTP/2 is not needed by Jellyfin and will be skipped unless free.
+**Open:** handshake time and AES throughput on a real PPU (RPCS3 timings mean nothing).
+The Network tab shows the response time, the log the handshake time.
+
+**HTTP:** libcurl 8.24 builds unmodified with a hand-written `curl_config.h`. PSL1GHT needs two
+adaptations, both in that file: non-blocking sockets through `SO_NBIO`, and `poll` instead of
+`select`, because its descriptors carry bit 30. Details: [NETWORK.md](NETWORK.md). [run]
 
 **IPv6:** PSL1GHT defines `AF_INET6` but neither `sockaddr_in6` nor `getaddrinfo`; name
 resolution is `gethostbyname`, IPv4 only. Alternative: servers reachable through IPv4,
@@ -91,3 +94,6 @@ are verified.
 5. The launch counter grows after a full power cycle.
 6. PS button, then Quit: return to the XMB without freezing.
 7. Installing the PKG again keeps the counter and the language.
+8. Network tab: Square opens the console's keyboard; type your server's address; the answer,
+   the TLS version and the response time appear. Try it over Wi-Fi and over cable.
+9. Cancel the keyboard, then open it again.

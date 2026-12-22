@@ -8,7 +8,8 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
               |   |  \
      Config <-+   |   +-> Input
                   v
-              JobQueue (disk thread) -> storage, settings, log
+              JobQueue (disk thread)    -> storage, settings, log
+              JobQueue (network thread) -> HttpClient -> curl -> mbedTLS
 ```
 
 - **`platform/platform.h`** is the only door to the system for portable code. Code outside
@@ -20,6 +21,10 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
   Glyphs are rasterised at start-up at the exact output size.
 - **Threads:** the main thread never waits for the disk after start-up. Jobs run in order on
   `JobQueue`; its capacity is fixed and `push` fails when it is full.
+- **Network:** see [NETWORK.md](NETWORK.md). The client lives and dies on the network thread. At exit a
+  flag cancels the request in progress.
+- **Text input:** `App` asks through `take_text_request`; the platform shows its keyboard and answers
+  with `text_entered`.
 - **Data shared with jobs:** `StorageReport` belongs to the job until `storage_state_` says it is
   done; settings are serialised by the main thread and handed over as a string.
 
@@ -31,5 +36,6 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
 | GPL-3.0-or-later | Allows FFmpeg in any configuration and code from Movian |
 | Fonts embedded in the executable | Titles need glyphs at any time, and errors must be displayable without the disk |
 | `A8R8G8B8` render target | RPCS3 misorders blending inside a draw call with `X8R8G8B8` |
+| Same curl and mbedTLS on the PC as on the PS3 | Network tests under sanitizers exercise the code that ships |
 | Text settings file with a CRC | Readable, and damage is detected instead of half applied |
 | Software renderer on desktop | Reference picture for the RSX output, no GPU needed for screenshots |

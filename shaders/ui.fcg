@@ -1,0 +1,5 @@
+// The atlas holds coverage only; the colour comes from the vertices.
+void main(float2 texcoord : TEXCOORD0, float4 color : COLOR0, uniform sampler2D atlas,
+          out float4 oColor : COLOR0) {
+  oColor = float4(color.rgb, color.a * tex2D(atlas, texcoord).w);
+}

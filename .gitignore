@@ -1,0 +1,9 @@
+/build/
+*.elf
+*.self
+*.pkg
+*.o
+*.d
+.vscode/
+.idea/
+*.swp

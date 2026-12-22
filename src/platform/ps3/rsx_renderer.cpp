@@ -1,0 +1,230 @@
+#include "platform/ps3/rsx_renderer.h"
+
+#include <malloc.h>
+#include <string.h>
+#include <sysutil/video.h>
+#include <unistd.h>
+
+#include "ui_fpo.h"
+#include "ui_vpo.h"
+#include "utils/log.h"
+
+namespace {
+const u32 kCommandBuffer = 0x80000;      // 512 KB
+const u32 kHostBuffer = 4 * 1024 * 1024;  // main memory the RSX can read
+const u32 kHostAlign = 1024 * 1024;
+}  // namespace
+
+void* RsxRenderer::alloc(u32 align, u32 size, u32* offset) {
+  void* p = rsxMemalign(align, size);
+  if (!p || rsxAddressToOffset(p, offset) != 0) {
+    LOGE("rsx: cannot allocate %u bytes of video memory", size);
+    return nullptr;
+  }
+  vram_used_ += size;
+  return p;
+}
+
+bool RsxRenderer::init_video() {
+  // The mode chosen in the XMB first, then whatever the display accepts.
+  u32 modes[5] = {0, VIDEO_RESOLUTION_720, VIDEO_RESOLUTION_1080, VIDEO_RESOLUTION_576,
+                  VIDEO_RESOLUTION_480};
+  videoState state;
+  if (videoGetState(VIDEO_PRIMARY, 0, &state) == 0) modes[0] = state.displayMode.resolution;
+
+  for (int i = 0; i < 5; i++) {
+    videoResolution res;
+    if (!modes[i] ||
+        videoGetResolutionAvailability(VIDEO_PRIMARY, modes[i], VIDEO_ASPECT_AUTO, 0) != 1 ||
+        videoGetResolution(modes[i], &res) != 0)
+      continue;
+    videoConfiguration cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.resolution = modes[i];
+    cfg.format = VIDEO_BUFFER_FORMAT_XRGB;
+    cfg.aspect = VIDEO_ASPECT_AUTO;
+    cfg.pitch = res.width * 4;
+    if (videoConfigure(VIDEO_PRIMARY, &cfg, nullptr, 0) != 0) continue;
+    width_ = res.width;
+    height_ = res.height;
+    pitch_ = cfg.pitch;
+    return true;
+  }
+  LOGE("video: no usable resolution");
+  return false;
+}
+
+bool RsxRenderer::init() {
+  void* host = memalign(kHostAlign, kHostBuffer);
+  if (!host || rsxInit(&ctx_, kCommandBuffer, kHostBuffer, host) != 0) {
+    LOGE("rsx: init failed");
+    return false;
+  }
+  if (!init_video()) return false;
+  gcmConfiguration cfg;
+  memset(&cfg, 0, sizeof cfg);
+  gcmGetConfiguration(&cfg);  // declared s32 by PSL1GHT, but returns nothing useful
+  vram_total_ = cfg.localSize;
+
+  gcmSetFlipMode(GCM_FLIP_VSYNC);
+  for (int i = 0; i < kBuffers; i++) {
+    if (!alloc(64, pitch_ * height_, &color_offset_[i])) return false;
+    if (gcmSetDisplayBuffer(i, color_offset_[i], pitch_, width_, height_) != 0) return false;
+    vertices_[i] = static_cast<Vertex*>(
+        alloc(128, DrawList::kMaxQuads * 4 * sizeof(Vertex), &vertex_offset_[i]));
+    if (!vertices_[i]) return false;
+  }
+  // A 2D interface needs no depth, but the surface description requires a buffer.
+  depth_pitch_ = width_ * 4;
+  if (!alloc(64, depth_pitch_ * height_, &depth_offset_)) return false;
+
+  gcmResetFlipStatus();
+  set_target(current_);
+  return init_shaders();
+}
+
+bool RsxRenderer::init_shaders() {
+  vp_ = reinterpret_cast<rsxVertexProgram*>(const_cast<u8*>(ui_vpo));
+  fp_ = reinterpret_cast<rsxFragmentProgram*>(const_cast<u8*>(ui_fpo));
+  u32 size;
+  rsxVertexProgramGetUCode(vp_, &vp_ucode_, &size);
+  void* ucode;
+  rsxFragmentProgramGetUCode(fp_, &ucode, &size);
+  void* dst = alloc(64, size, &fp_offset_);
+  if (!dst) return false;
+  memcpy(dst, ucode, size);
+
+  a_position_ = rsxVertexProgramGetAttribIndex(vp_, "position");
+  a_texcoord_ = rsxVertexProgramGetAttribIndex(vp_, "texcoord");
+  a_color_ = rsxVertexProgramGetAttribIndex(vp_, "color");
+  t_atlas_ = rsxFragmentProgramGetAttribIndex(fp_, "atlas");
+  if (a_position_ < 0 || a_texcoord_ < 0 || a_color_ < 0 || t_atlas_ < 0) {
+    LOGE("rsx: shader parameters not found (%d %d %d %d)", a_position_, a_texcoord_, a_color_,
+         t_atlas_);
+    return false;
+  }
+  return true;
+}
+
+bool RsxRenderer::init_atlas(FontAtlas* atlas) {
+  atlas_w_ = atlas->width();
+  atlas_h_ = atlas->height();
+  void* dst = alloc(128, atlas_w_ * atlas_h_, &atlas_offset_);
+  if (!dst) return false;
+  memcpy(dst, atlas->pixels(), atlas_w_ * atlas_h_);
+  atlas->release_pixels();
+  return true;
+}
+
+void RsxRenderer::set_target(u32 index) {
+  gcmSurface sf;
+  memset(&sf, 0, sizeof sf);
+  // Not X8R8G8B8: RPCS3 then blends each quad with the content the buffer had
+  // before the draw call. The display ignores the alpha channel either way.
+  sf.colorFormat = GCM_SURFACE_A8R8G8B8;
+  sf.colorTarget = GCM_SURFACE_TARGET_0;
+  for (int i = 0; i < 4; i++) {
+    sf.colorLocation[i] = GCM_LOCATION_RSX;
+    sf.colorPitch[i] = 64;
+  }
+  sf.colorOffset[0] = color_offset_[index];
+  sf.colorPitch[0] = pitch_;
+  sf.depthFormat = GCM_SURFACE_ZETA_Z24S8;
+  sf.depthLocation = GCM_LOCATION_RSX;
+  sf.depthOffset = depth_offset_;
+  sf.depthPitch = depth_pitch_;
+  sf.type = GCM_SURFACE_TYPE_LINEAR;
+  sf.antiAlias = GCM_SURFACE_CENTER_1;
+  sf.width = width_;
+  sf.height = height_;
+  rsxSetSurface(ctx_, &sf);
+}
+
+void RsxRenderer::draw(const DrawList& list, u32 clear_rgb) {
+  const std::vector<Vertex>& in = list.vertices();
+  Vertex* out = vertices_[current_];
+  for (size_t i = 0; i < in.size(); i++) {
+    Vertex v = in[i];
+    v.x = v.x * (2 / kLayoutW) - 1;
+    v.y = 1 - v.y * (2 / kLayoutH);
+    out[i] = v;
+  }
+
+  const f32 w = width_, h = height_;
+  const f32 scale[4] = {w * 0.5f, h * -0.5f, 0.5f, 0};
+  const f32 offset[4] = {w * 0.5f, h * 0.5f, 0.5f, 0};
+  rsxSetViewport(ctx_, 0, 0, width_, height_, 0, 1, scale, offset);
+  rsxSetScissor(ctx_, 0, 0, width_, height_);
+  rsxSetColorMask(ctx_, GCM_COLOR_MASK_R | GCM_COLOR_MASK_G | GCM_COLOR_MASK_B | GCM_COLOR_MASK_A);
+  rsxSetColorMaskMrt(ctx_, 0);
+  rsxSetDepthTestEnable(ctx_, GCM_FALSE);
+  rsxSetDepthWriteEnable(ctx_, GCM_FALSE);
+  rsxSetCullFaceEnable(ctx_, GCM_FALSE);
+  rsxSetClearColor(ctx_, clear_rgb);
+  rsxClearSurface(ctx_, GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A);
+  if (in.empty()) return;
+
+  rsxSetBlendFunc(ctx_, GCM_SRC_ALPHA, GCM_ONE_MINUS_SRC_ALPHA, GCM_ONE, GCM_ONE_MINUS_SRC_ALPHA);
+  rsxSetBlendEquation(ctx_, GCM_FUNC_ADD, GCM_FUNC_ADD);
+  rsxSetBlendEnable(ctx_, GCM_TRUE);
+
+  gcmTexture tex;
+  memset(&tex, 0, sizeof tex);
+  tex.format = GCM_TEXTURE_FORMAT_B8 | GCM_TEXTURE_FORMAT_LIN;
+  tex.mipmap = 1;
+  tex.dimension = GCM_TEXTURE_DIMS_2D;
+  tex.cubemap = GCM_FALSE;
+  tex.remap = GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_B_SHIFT |
+              GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_G_SHIFT |
+              GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_R_SHIFT |
+              GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_A_SHIFT |
+              GCM_TEXTURE_REMAP_COLOR_B << GCM_TEXTURE_REMAP_COLOR_B_SHIFT |
+              GCM_TEXTURE_REMAP_COLOR_B << GCM_TEXTURE_REMAP_COLOR_G_SHIFT |
+              GCM_TEXTURE_REMAP_COLOR_B << GCM_TEXTURE_REMAP_COLOR_R_SHIFT |
+              GCM_TEXTURE_REMAP_COLOR_B << GCM_TEXTURE_REMAP_COLOR_A_SHIFT;
+  tex.width = atlas_w_;
+  tex.height = atlas_h_;
+  tex.depth = 1;
+  tex.pitch = atlas_w_;
+  tex.location = GCM_LOCATION_RSX;
+  tex.offset = atlas_offset_;
+  rsxInvalidateTextureCache(ctx_, GCM_INVALIDATE_TEXTURE);
+  rsxLoadTexture(ctx_, t_atlas_, &tex);
+  rsxTextureControl(ctx_, t_atlas_, GCM_TRUE, 0, 0, GCM_TEXTURE_MAX_ANISO_1);
+  rsxTextureFilter(ctx_, t_atlas_, 0, GCM_TEXTURE_LINEAR, GCM_TEXTURE_LINEAR,
+                   GCM_TEXTURE_CONVOLUTION_QUINCUNX);
+  rsxTextureWrapMode(ctx_, t_atlas_, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE,
+                     GCM_TEXTURE_CLAMP_TO_EDGE, 0, GCM_TEXTURE_ZFUNC_LESS, 0);
+
+  rsxLoadVertexProgram(ctx_, vp_, vp_ucode_);
+  rsxLoadFragmentProgramLocation(ctx_, fp_, fp_offset_, GCM_LOCATION_RSX);
+
+  const u32 base = vertex_offset_[current_];
+  const u8 stride = sizeof(Vertex);
+  rsxInvalidateVertexCache(ctx_);
+  rsxBindVertexArrayAttrib(ctx_, a_position_, 0, base + offsetof(Vertex, x), stride, 2,
+                           GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+  rsxBindVertexArrayAttrib(ctx_, a_texcoord_, 0, base + offsetof(Vertex, u), stride, 2,
+                           GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+  rsxBindVertexArrayAttrib(ctx_, a_color_, 0, base + offsetof(Vertex, color), stride, 4,
+                           GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+  rsxDrawVertexArray(ctx_, GCM_TYPE_QUADS, 0, in.size());
+}
+
+void RsxRenderer::flip() {
+  if (!first_flip_)
+    while (gcmGetFlipStatus() != 0) usleep(200);
+  gcmResetFlipStatus();
+  first_flip_ = false;
+  gcmSetFlip(ctx_, current_);
+  rsxFlushBuffer(ctx_);
+  gcmSetWaitFlip(ctx_);
+  current_ ^= 1;
+  set_target(current_);
+}
+
+void RsxRenderer::shutdown() {
+  if (!ctx_) return;
+  gcmSetWaitFlip(ctx_);
+  rsxFinish(ctx_, 1);
+}

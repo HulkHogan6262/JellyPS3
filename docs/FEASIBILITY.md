@@ -204,7 +204,9 @@ Version 0.9.3, reported as good on the HEN console, without details by item. Not
 41. Picture subtitles (PGSSUB, DVDSUB): the film starts again with them. RPCS3 checks used text only.
 42. A converted film in 1080p, then in 720p: note how long each takes to start.
 
-Version 0.9.4, not done yet. To see the first launch again, sign out and delete `config/settings.cfg`
+Version 0.9.4 on the HEN console: 45 and 47 confirmed. 43: the screens work, but the server was not found by
+itself, as expected since it is in its own VLAN; discovery on a console therefore remains to be proven.
+44 not tried, 46 not reported. To see the first launch again, sign out and delete `config/settings.cfg`
 and `config/session.cfg` in USRDIR by FTP, the application being closed:
 
 43. First launch: language, then "Your server". Note whether your server is found by itself: the broadcast was

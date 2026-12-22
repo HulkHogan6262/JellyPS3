@@ -6,7 +6,7 @@
 PS3 consoles with CFW or HEN, built only with free tools (PSL1GHT).
 
 > **Early development: it browses the films and series of a Jellyfin server and plays them.
-> Version 0.9.4 is confirmed on one PS3 with HEN, except picture subtitles (Blu-ray, DVD), never tried
+> Version 0.9.5 is confirmed on one PS3 with HEN, except picture subtitles (Blu-ray, DVD), never tried
 > with a real file, and finding local servers, never seen to work there. CFW is not tested yet.**
 
 ## Status

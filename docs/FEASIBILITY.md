@@ -216,7 +216,8 @@ and `config/session.cfg` in USRDIR by FTP, the application being closed:
 46. Settings, Account, sign out, then Circle: the sign-in screen comes back without asking for the server.
 47. Network cable unplugged at the first launch: the screen says that the console is not connected.
 
-Version 0.9.5, not done yet:
+Version 0.9.5 on the HEN console: 48 and 50 confirmed, without a measured time. 49 cannot be tried there: a
+server that restarts was only simulated in RPCS3. 51 not done yet:
 
 48. During a film, unplug the network cable: the film goes on for what was received, then says that it is
     trying again. Plug it back within five minutes: it goes on from the same place. Note how long it takes.

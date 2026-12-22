@@ -1,0 +1,55 @@
+// Geometry of one frame, in a 1280x720 layout space whatever the output is.
+// Every primitive is an axis-aligned quad: v0 top-left, v1 top-right,
+// v2 bottom-right, v3 bottom-left.
+#pragma once
+#include <string>
+#include <vector>
+
+#include "renderer/font.h"
+
+const float kLayoutW = 1280, kLayoutH = 720;
+
+struct Color {
+  float r, g, b, a;
+  Color fade(float k) const { Color c = {r, g, b, a * k}; return c; }
+};
+inline Color rgb(uint32_t hex, float a = 1) {
+  Color c = {(hex >> 16 & 255) / 255.0f, (hex >> 8 & 255) / 255.0f, (hex & 255) / 255.0f, a};
+  return c;
+}
+
+// The RSX reads this structure directly (see rsx_renderer.cpp).
+struct Vertex {
+  float x, y, u, v;
+  Color color;
+};
+static_assert(sizeof(Vertex) == 32, "vertex layout is shared with the GPU");
+
+enum Align { kAlignLeft, kAlignCenter, kAlignRight };
+
+class DrawList {
+ public:
+  static const size_t kMaxQuads = 4096;
+
+  explicit DrawList(const FontAtlas& atlas) : atlas_(atlas) { vertices_.reserve(kMaxQuads * 4); }
+  void clear() { vertices_.clear(); }
+  const std::vector<Vertex>& vertices() const { return vertices_; }
+
+  void rect(float x, float y, float w, float h, Color c);
+  void gradient_v(float x, float y, float w, float h, Color top, Color bottom);
+  void gradient_h(float x, float y, float w, float h, Color left, Color right);
+  void round_rect(float x, float y, float w, float h, float radius, Color c);
+  void disc(float cx, float cy, float radius, Color c);
+
+  // y is the top of the line. Returns the width drawn.
+  float text(FontId font, float x, float y, const std::string& s, Color c, Align a = kAlignLeft);
+  float text_width(FontId font, const std::string& s) const;
+  float line_height(FontId font) const { return atlas_.line_height(font); }
+
+ private:
+  void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
+            const Color c[4]);
+  void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, Color c);
+  const FontAtlas& atlas_;
+  std::vector<Vertex> vertices_;
+};

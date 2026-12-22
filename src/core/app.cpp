@@ -1,0 +1,294 @@
+#include "core/app.h"
+
+#include <cmath>
+
+#include "core/version.h"
+#include "utils/file.h"
+#include "utils/log.h"
+#include "utils/text.h"
+
+namespace {
+const char kSettings[] = "config/settings.cfg";
+const float kMarginX = 72, kMarginY = 44;  // inside the 5% TV safe area
+
+const Color kText = rgb(0xF4F2FF), kMuted = rgb(0xA6A2C4), kPanel = rgb(0x1A1830);
+const Color kViolet = rgb(0x9A5CF5), kBlue = rgb(0x3D8BFF);
+const Color kGood = rgb(0x5FE0A5), kBad = rgb(0xFF6B7D);
+
+const StringId kTabNames[App::kTabCount] = {kStrTabSystem, kStrTabStorage, kStrTabPad, kStrTabAbout};
+}  // namespace
+
+App::App()
+    : storage_state_(kStorageIdle), tab_(kTabSystem), lang_(kEnglish), entropy_ok_(false),
+      started_(false), launches_(0), tab_x_(0), tab_w_(0), last_us_(0), fps_since_(0),
+      last_flush_(0), frames_(0), fps_(0) {}
+
+App::~App() { stop(); }
+
+void App::start(const DisplayInfo& display) {
+  display_ = display;
+  // The only disk access on the main thread: nothing is on screen yet, and the
+  // language must be known before the first frame.
+  storage_create_dirs();
+  log_open(data_path("logs/jellyps3.log"), 256 * 1024);
+  LOGI("%s %s, %ux%u", JELLYPS3_NAME, JELLYPS3_VERSION, unsigned(display.width),
+       unsigned(display.height));
+  const std::string path = data_path(kSettings);
+  if (!config_.load(path) && file_exists(path)) LOGW("settings damaged, using the defaults");
+  const std::string lang = config_.get("language", platform::system_language());
+  lang_ = lang == "fr" ? kFrench : kEnglish;
+  launches_ = config_.get_int("launches", 0) + 1;
+  config_.set_int("launches", launches_);
+
+  uint8_t a[16] = {0}, b[16] = {0};
+  entropy_ok_ = platform::random_bytes(a, 16) && platform::random_bytes(b, 16) &&
+                crc32(a, 16) != crc32(b, 16);
+  if (!entropy_ok_) LOGE("no secure random source: HTTPS will be refused");
+
+  if (!io_.start("jellyps3-io")) LOGE("cannot start the disk thread");
+  started_ = true;
+  save();
+  check_storage();
+}
+
+void App::stop() {
+  if (!started_) return;
+  started_ = false;
+  LOGI("stopping");
+  io_.stop();
+  log_flush();
+}
+
+void App::job_storage(void* self) {
+  App* app = static_cast<App*>(self);
+  storage_check(&app->storage_);
+  app->storage_state_ = kStorageDone;
+}
+void App::job_save(void* self) {
+  App* app = static_cast<App*>(self);
+  std::string text;
+  {
+    platform::Lock lock(app->save_mutex_);
+    text.swap(app->pending_save_);
+  }
+  // Empty when an earlier job already wrote a newer version.
+  if (!text.empty() && !write_file_atomic(data_path(kSettings), text))
+    LOGE("cannot save the settings");
+}
+void App::job_flush(void*) { log_flush(); }
+
+void App::check_storage() {
+  if (storage_state_ == kStorageRunning) return;
+  storage_state_ = kStorageRunning;
+  if (!io_.push(job_storage, this)) storage_state_ = kStorageIdle;
+}
+
+void App::save() {
+  {
+    platform::Lock lock(save_mutex_);
+    pending_save_ = config_.serialize();
+  }
+  if (!io_.push(job_save, this)) LOGW("disk queue full, settings not saved");
+}
+
+void App::set_language(Language lang) {
+  lang_ = lang;
+  config_.set("language", lang == kFrench ? "fr" : "en");
+}
+
+void App::update(const PadState& pad, uint64_t now) {
+  input_.update(pad, now);
+  const uint32_t nav = input_.navigated(), hit = input_.pressed();
+  // On the controller tab the d-pad is being tested: only L1/R1 change tab.
+  const uint32_t next = kR1 | (tab_ == kTabPad ? 0 : kRight);
+  const uint32_t prev = kL1 | (tab_ == kTabPad ? 0 : kLeft);
+  if (nav & next) tab_ = Tab((tab_ + 1) % kTabCount);
+  else if (nav & prev) tab_ = Tab((tab_ + kTabCount - 1) % kTabCount);
+  if ((hit & kTriangle) && tab_ != kTabPad) {
+    set_language(lang_ == kFrench ? kEnglish : kFrench);
+    save();
+  }
+  if ((hit & kCross) && tab_ == kTabStorage) check_storage();
+
+  frames_++;
+  if (!fps_since_) fps_since_ = now;
+  if (now - fps_since_ >= 1000000) {
+    fps_ = frames_ * 1e6f / (now - fps_since_);
+    frames_ = 0;
+    fps_since_ = now;
+  }
+  if (now - last_flush_ > 2000000) {
+    last_flush_ = now;
+    io_.push(job_flush, nullptr);
+  }
+}
+
+float App::row(DrawList* l, float y, StringId label, const std::string& value, Color c) {
+  l->round_rect(kMarginX, y, kLayoutW - 2 * kMarginX, 52, 10, kPanel);
+  l->text(kFontBody, kMarginX + 24, y + 9, t(label), kMuted);
+  l->text(kFontBody, kLayoutW - kMarginX - 24, y + 9, value, c, kAlignRight);
+  return y + 60;
+}
+
+float App::row_check(DrawList* l, float y, StringId label, bool ok, const std::string& detail) {
+  std::string v = t(ok ? kStrOk : kStrFailed);
+  if (ok && !detail.empty()) v += "  \xE2\x80\xA2  " + detail;
+  return row(l, y, label, v, ok ? kGood : kBad);
+}
+
+void App::draw_chrome(DrawList* l) {
+  l->gradient_v(0, 0, kLayoutW, kLayoutH, rgb(0x1B1236), rgb(0x080B18));
+  const float w = l->text(kFontHero, kMarginX, kMarginY - 14, JELLYPS3_NAME, kText);
+  l->gradient_h(kMarginX, kMarginY + 66, w, 5, kViolet, kBlue);
+  l->text(kFontBody, kLayoutW - kMarginX, kMarginY + 2, t(kStrTagline), kMuted, kAlignRight);
+  l->text(kFontSmall, kLayoutW - kMarginX, kMarginY + 38, "v" JELLYPS3_VERSION, kMuted, kAlignRight);
+
+  const float y = 142, h = 46, pad = 26;
+  float x = kMarginX, target_x = 0, target_w = 0, xs[kTabCount];
+  for (int i = 0; i < kTabCount; i++) {
+    const float tw = l->text_width(kFontBody, t(kTabNames[i])) + 2 * pad;
+    if (i == tab_) { target_x = x; target_w = tw; }
+    xs[i] = x + pad;
+    x += tw + 8;
+  }
+  const uint64_t now = platform::time_us();
+  const float dt = last_us_ ? (now - last_us_) / 1e6f : 1;
+  last_us_ = now;
+  const float k = 1 - expf(-dt * 18);
+  tab_x_ = tab_w_ ? tab_x_ + (target_x - tab_x_) * k : target_x;
+  tab_w_ = tab_w_ ? tab_w_ + (target_w - tab_w_) * k : target_w;
+  l->round_rect(tab_x_, y, tab_w_, h, h / 2, rgb(0x6B3FD4));
+  for (int i = 0; i < kTabCount; i++)
+    l->text(kFontBody, xs[i], y + 6, t(kTabNames[i]), i == tab_ ? kText : kMuted);
+
+  const float fy = kLayoutH - kMarginY - 30;
+  float fx = kMarginX;
+  struct { const char* key; StringId what; bool shown; } hints[] = {
+      {"L1 / R1", kStrHintTabs, true},
+      {t(kStrBtnTriangle), kStrHintLanguage, tab_ != kTabPad},
+      {t(kStrBtnCross), kStrHintRetest, tab_ == kTabStorage}};
+  for (int i = 0; i < 3; i++) {
+    if (!hints[i].shown) continue;
+    const float kw = l->text_width(kFontSmall, hints[i].key) + 24;
+    l->round_rect(fx, fy, kw, 32, 8, rgb(0x2C2850));
+    l->text(kFontSmall, fx + 12, fy + 2, hints[i].key, kText);
+    fx += kw + 10;
+    fx += l->text(kFontSmall, fx, fy + 2, t(hints[i].what), kMuted) + 34;
+  }
+}
+
+void App::draw_system(DrawList* l) {
+  const bool fr = lang_ == kFrench;
+  const std::string of = fr ? " sur " : " of ";
+  float y = 212;
+  y = row(l, y, kStrResolution, format("%u x %u", unsigned(display_.width), unsigned(display_.height)), kText);
+  y = row(l, y, kStrFrameRate, fps_ > 0 ? format("%.0f", double(fps_)) : "-", kText);
+  platform::MemoryInfo m;
+  if (platform::memory_info(&m))
+    y = row(l, y, kStrMainMemory,
+            format_bytes(m.total - m.available, fr) + of + format_bytes(m.total, fr), kText);
+  else
+    y = row(l, y, kStrMainMemory, t(kStrUnavailable), kMuted);
+  if (display_.video_memory_total)
+    y = row(l, y, kStrVideoMemory, format_bytes(display_.video_memory_used, fr) + of +
+            format_bytes(display_.video_memory_total, fr), kText);
+  else
+    y = row(l, y, kStrVideoMemory, t(kStrUnavailable), kMuted);
+  y = row_check(l, y, kStrEntropy, entropy_ok_, "");
+  y = row(l, y, kStrLaunches, format("%d", launches_), kText);
+  row(l, y, kStrLanguage, t(kStrLanguageName), kText);
+}
+
+void App::draw_storage(DrawList* l) {
+  const bool fr = lang_ == kFrench;
+  float y = 212;
+  y = row(l, y, kStrLocation, platform::data_dir(), kText);
+  if (storage_state_ != kStorageDone) {
+    row(l, y, kStrWriteTest, t(kStrChecking), kMuted);
+    return;
+  }
+  const std::string per_s = "/s";
+  y = row(l, y, kStrFreeSpace, format_bytes(storage_.free_bytes, fr), kText);
+  y = row_check(l, y, kStrFolders, storage_.dirs_ok, "");
+  y = row_check(l, y, kStrWriteTest, storage_.write_ok,
+                format_bytes(uint64_t(storage_.write_mbps * 1048576), fr) + per_s);
+  y = row_check(l, y, kStrReadTest, storage_.read_ok,
+                format_bytes(uint64_t(storage_.read_mbps * 1048576), fr) + per_s);
+  row_check(l, y, kStrAtomicTest, storage_.atomic_ok, "");
+}
+
+void App::draw_pad(DrawList* l) {
+  const PadState& p = input_.pad();
+  l->text(kFontTitle, kLayoutW / 2, 206, t(p.connected ? kStrPadConnected : kStrPadMissing),
+          p.connected ? kText : kBad, kAlignCenter);
+  struct Key { uint32_t mask; const char* name; float x, y, w; };
+  static const Key keys[] = {
+      {kL2, "L2", 300, 266, 110}, {kL1, "L1", 300, 312, 110},
+      {kR2, "R2", 870, 266, 110}, {kR1, "R1", 870, 312, 110},
+      {kUp, "", 334, 386, 42}, {kDown, "", 334, 474, 42},
+      {kLeft, "", 290, 430, 42}, {kRight, "", 378, 430, 42},
+      {kSelect, "SELECT", 510, 430, 110}, {kStart, "START", 660, 430, 110}};
+  for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+    const Key& k = keys[i];
+    const bool on = (p.buttons & k.mask) != 0;
+    l->round_rect(k.x, k.y, k.w, 40, 8, on ? kViolet : rgb(0x2C2850));
+    l->text(kFontSmall, k.x + k.w / 2, k.y + 6, k.name, on ? kText : kMuted, kAlignCenter);
+  }
+  // Face buttons, with the shapes built from the primitives we have.
+  const float cx = 925, cy = 450, d = 48;
+  struct Face { uint32_t mask; float x, y; Color c; };
+  const Face faces[] = {{kTriangle, cx, cy - d, rgb(0x4FD6A8)}, {kCircle, cx + d, cy, rgb(0xFF6B7D)},
+                        {kCross, cx, cy + d, rgb(0x6FA8FF)}, {kSquare, cx - d, cy, rgb(0xF08FD0)}};
+  for (int i = 0; i < 4; i++) {
+    const Face& f = faces[i];
+    const bool on = (p.buttons & f.mask) != 0;
+    const Color bg = on ? f.c : rgb(0x2C2850), ink = on ? rgb(0x14122A) : f.c;
+    l->disc(f.x, f.y, 25, bg);
+    if (f.mask == kCircle) { l->disc(f.x, f.y, 12, ink); l->disc(f.x, f.y, 9, bg); }
+    if (f.mask == kSquare) { l->rect(f.x - 10, f.y - 10, 20, 20, ink); l->rect(f.x - 7, f.y - 7, 14, 14, bg); }
+    if (f.mask == kCross)
+      for (int s = -10; s <= 10; s++) {
+        l->rect(f.x + s - 1.5f, f.y + s - 1, 3, 2, ink);
+        l->rect(f.x + s - 1.5f, f.y - s - 1, 3, 2, ink);
+      }
+    if (f.mask == kTriangle) {
+      for (int s = 0; s <= 18; s++) {
+        l->rect(f.x - s * 0.6f - 1.5f, f.y - 12 + s, 3, 1.5f, ink);
+        l->rect(f.x + s * 0.6f - 1.5f, f.y - 12 + s, 3, 1.5f, ink);
+      }
+      l->rect(f.x - 12, f.y + 6, 24, 3, ink);
+    }
+  }
+  const float sx[2] = {520, 760}, ax[2] = {p.lx, p.rx}, ay[2] = {p.ly, p.ry};
+  const uint32_t click[2] = {kL3, kR3};
+  for (int i = 0; i < 2; i++) {
+    l->disc(sx[i], 560, 50, rgb(0x2C2850));
+    l->disc(sx[i] + ax[i] * 26, 560 + ay[i] * 26, 24, p.buttons & click[i] ? kViolet : kMuted);
+    l->text(kFontSmall, sx[i], 614, i ? "R3" : "L3", kMuted, kAlignCenter);
+  }
+}
+
+void App::draw_about(DrawList* l) {
+  l->text(kFontTitle, kMarginX, 214, t(kStrAboutNow), kText);
+  l->disc(kMarginX + 14, 282, 7, kGood);
+  l->text(kFontBody, kMarginX + 36, 265, t(kStrAboutNow1), kText);
+  l->text(kFontTitle, kMarginX, 330, t(kStrAboutNext), kText);
+  const StringId next[] = {kStrAboutNext1, kStrAboutNext2, kStrAboutNext3, kStrAboutNext4};
+  for (int i = 0; i < 4; i++) {
+    const float y = 381 + i * 42;
+    l->disc(kMarginX + 14, y + 17, 7, rgb(0x565080));
+    l->text(kFontBody, kMarginX + 36, y, t(next[i]), kMuted);
+  }
+  l->text(kFontSmall, kMarginX, 578, t(kStrAboutLegal), kMuted);
+}
+
+void App::draw(DrawList* l) {
+  l->clear();
+  draw_chrome(l);
+  switch (tab_) {
+    case kTabSystem: draw_system(l); break;
+    case kTabStorage: draw_storage(l); break;
+    case kTabPad: draw_pad(l); break;
+    default: draw_about(l); break;
+  }
+}

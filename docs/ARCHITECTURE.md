@@ -1,0 +1,35 @@
+# Architecture
+
+```
+platform/ps3/main.cpp      platform/desktop/main.cpp
+        |  PadState, time          |
+        v                          v
+              core/App  ----> DrawList ----> RsxRenderer | SoftRenderer
+              |   |  \
+     Config <-+   |   +-> Input
+                  v
+              JobQueue (disk thread) -> storage, settings, log
+```
+
+- **`platform/platform.h`** is the only door to the system for portable code. Code outside
+  `src/platform/ps3` never includes a PSL1GHT header.
+- **One frame:** read the pad, `App::update`, `App::draw` fills a `DrawList`, the renderer
+  submits it, `flip` waits for vsync.
+- **Rendering:** layout space is always 1280x720. Everything is a textured quad from one
+  atlas (glyphs, a white patch, a disc for round corners), so a frame is one draw call.
+  Glyphs are rasterised at start-up at the exact output size.
+- **Threads:** the main thread never waits for the disk after start-up. Jobs run in order on
+  `JobQueue`; its capacity is fixed and `push` fails when it is full.
+- **Data shared with jobs:** `StorageReport` belongs to the job until `storage_state_` says it is
+  done; settings are serialised by the main thread and handed over as a string.
+
+## Decisions
+
+| Decision | Reason |
+|---|---|
+| C++14, no exceptions or RTTI | Supported by both compilers in use (ppu-gcc 7.2 and 13.2); smaller binary |
+| GPL-3.0-or-later | Allows FFmpeg in any configuration and code from Movian |
+| Fonts embedded in the executable | Titles need glyphs at any time, and errors must be displayable without the disk |
+| `A8R8G8B8` render target | RPCS3 misorders blending inside a draw call with `X8R8G8B8` |
+| Text settings file with a CRC | Readable, and damage is detected instead of half applied |
+| Software renderer on desktop | Reference picture for the RSX output, no GPU needed for screenshots |

@@ -1,0 +1,93 @@
+# Technical feasibility
+
+State of knowledge on 2026-12-22. Each statement says how it is known:
+**[run]** executed as a PS3 program in RPCS3 0.0.44 with firmware 4.93,
+**[built]** compiled and linked with ppu-gcc, **[source]** read in the source
+code, **[open]** still to be proven. Nothing here has run on a physical console yet.
+
+## Verdict
+
+| Area | Verdict | Basis |
+|---|---|---|
+| Native UI on the RSX | Feasible, 60 FPS | [run] |
+| Persistent storage in the title's directory | Feasible | [run] |
+| Secure random source | Available: `sysGetRandomNumber` | [run] |
+| TLS 1.2 and 1.3 | Crypto verified, handshake to do | [run] / [open] |
+| Hardware H.264 and MPEG-2 decoding | Exposed by PSL1GHT, used by Movian | [source] |
+| AAC, AC3, MP3, FLAC decoding | Software (FFmpeg); PSL1GHT has no `adec` header | [source] |
+| HEVC, VP9, AV1, HDR | Not on this hardware: server transcoding | [source] |
+| IPv6 | Not with PSL1GHT's socket API | [source] |
+
+## Memory
+
+A process gets 209 MB of main memory, not 256: the system keeps the rest. The RSX
+exposes 234 MB of its 256. JellyPS3 0.1.0 uses 9.6 MB and 13.5 MB of them at 720p. [run]
+
+## TLS
+
+**Choice: mbedTLS 4.1 LTS**, linked statically, configured as a client only.
+
+- Compiles with ppu-gcc 7.2 and 13.2 without a patch: 110 files, no warning. The
+  library adds about 440 KB of code. [built]
+- AES, AES-GCM, ChaCha20-Poly1305, SHA-2, elliptic curves and RSA pass mbedTLS's
+  known-answer tests on big-endian PowerPC; TLS 1.2 and TLS 1.3 client contexts
+  can be created. `make test-tls-ps3` repeats this. [run]
+- Entropy and time are supplied through official hooks (`src/tls`). If the system
+  cannot supply entropy the operation fails; there is no weaker fallback.
+- 4.1 is supported until March 2029, 3.6 only until March 2027. ps3libraries ships
+  2.28, which is no longer maintained and has no complete TLS 1.3.
+- Licence: Apache-2.0 or GPL-2.0-or-later, compatible with GPL-3.0.
+
+Others: OpenSSL is much larger and expects a POSIX system; wolfSSL is GPL and would
+work, without an advantage here; the firmware's own `libssl` is what we must avoid.
+
+**Open:** a handshake against real servers, handshake time and AES throughput on a real
+PPU (RPCS3 timings mean nothing), certificate store, behaviour with a wrong clock.
+
+**HTTP:** libcurl is the candidate (redirect rules, chunked, ranges, pooling). ps3libraries
+builds the old 7.64 against mbedTLS 2.28; a current version with mbedTLS 4 is to be
+proven in phase 2. HTTP/2 is not needed by Jellyfin and will be skipped unless free.
+
+**IPv6:** PSL1GHT defines `AF_INET6` but neither `sockaddr_in6` nor `getaddrinfo`; name
+resolution is `gethostbyname`, IPv4 only. Alternative: servers reachable through IPv4,
+which reverse proxies and Cloudflare provide.
+
+## Video
+
+`codec/vdec.h` gives access to the firmware's decoder, which runs on the SPUs: H.264 and
+MPEG-2, output in YUV420 or RGBA. Movian uses the same library on the PS3
+(`src/arch/ps3/ps3_vdec.c`): [source]
+
+- H.264 opened at level 4.2 with 4 SPUs; High 10 and above refused.
+- MPEG-2 Main Profile at High Level with 1 SPU.
+- The decoder's memory is asked from the system with `vdecQueryAttr` and rounded to
+  1 MB; at 1080p it is a large part of the 209 MB, to be measured.
+
+So 1080p H.264 is realistic in hardware; the work is around it: demuxing, audio, sync,
+buffers, YUV conversion on the RSX.
+
+**Direction:** FFmpeg reduced to demuxers and audio decoders + `vdec` for video + our own
+player. Movian as a whole is not reusable (last commit 2021, its own UI, network and
+object system), but it is GPL-3.0 and is the reference for `vdec` and audio output.
+First target: Jellyfin transcoding to H.264/AAC in MPEG-TS, then Direct Play as formats
+are verified.
+
+## Storage
+
+- Only the package installer can create `/dev_hdd0/game/<ID>`; `mkdir` there returns
+  `EACCES`. JellyPS3 must therefore be installed from its PKG before anything can be
+  saved, including for builds sent with ps3load. [run]
+- `rename` may refuse to overwrite on LV2: `write_file_atomic` handles both cases and
+  recovers after a cut at any step. [run]
+- RPCS3 does not reproduce the speed of a console disk. The Storage tab measures it. [open]
+- Whether installing a newer PKG keeps `USRDIR/config` and `USRDIR/cache` [open]
+
+## To check on a physical console, in order
+
+1. The PKG installs and starts from the XMB (CFW, then HEN).
+2. Picture at 720p, 1080p and 576p; text sharp, nothing outside the visible area.
+3. Every button and stick in the Controller tab; unplugging and reconnecting.
+4. Storage tab: all green; note both speeds.
+5. The launch counter grows after a full power cycle.
+6. PS button, then Quit: return to the XMB without freezing.
+7. Installing the PKG again keeps the counter and the language.

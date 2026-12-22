@@ -36,7 +36,8 @@ Memory taken by the H.264 decoder, as reported by the library in RPCS3: 32 MB at
   else must be transcoded by the server. [source]
 - Speed on the HEN console: 117 pictures/s at 720p (4 Mbit/s), 64 at 1080p (10 Mbit/s), copy to main
   memory included, nothing else running. [console]
-- Every picture is bit-exact in RPCS3 [run]; the user did not report that line for the console. [open]
+- Every picture is bit-exact. [console]
+- The 1080p clip of version 0.5.0 plays on screen without a dropped picture. [console]
 - PSL1GHT declares `pic_order_count` in `vdecH264Info` with the wrong size: every later member is
   shifted. Only width and height are read; time stamps give the display order.
 
@@ -131,11 +132,11 @@ reports that 0.3.1 works, without detailing 12.
 12. Quit and start again: still signed in.
 13. Cross measures the speeds: note the four values.
 
-Version 0.4.0, speeds reported (117 and 64); the other lines and fluidity were not:
+Version 0.4.0, done on the HEN console:
 
 14. Video tab, Cross: note every value for 720p and 1080p, and whether the interface stays fluid.
 
-Version 0.5.0, not done yet:
+Version 0.5.0, done on the HEN console, no picture dropped:
 
 15. Video tab, Square: the 1080p clip plays for 20 s (it jumps back every 2 s, that is the clip);
     movement regular, colours clean, no tearing. Note the pictures shown (480 at most) and dropped.

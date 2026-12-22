@@ -108,6 +108,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b"partial")
             self.wfile.flush()
             self.close_connection = True
+        elif p == "/stall":
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"partial")
+            self.wfile.flush()
+            time.sleep(5)
+            self.close_connection = True
         elif p == "/slow":
             time.sleep(4)
             self.answer(b"late")

@@ -13,8 +13,10 @@ import json
 import os
 import pathlib
 import re
+import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -25,6 +27,67 @@ root = pathlib.Path(__file__).resolve().parents[2]
 data = pathlib.Path(sys.argv[1])
 command = sys.argv[sys.argv.index("--") + 1:]
 image = re.search(r"^JELLYFIN_IMAGE=(.+)$", (root / "scripts/versions.env").read_text(), re.M).group(1)
+
+
+class Relay:
+    """Stands between the application and Jellyfin. A connection to `control` that sends "off" cuts everything
+    and refuses what comes next, as a server that restarts; "on" brings it back."""
+
+    def __init__(self, target):
+        self.target, self.open, self.on = target, [], True
+        self.lock = threading.Lock()
+        self.control = socket.create_server(("127.0.0.1", 0))
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        threading.Thread(target=self.listen, args=(self.server,), daemon=True).start()
+        threading.Thread(target=self.obey, daemon=True).start()
+
+    def listen(self, server):
+        while True:
+            try:
+                client, _ = server.accept()
+                upstream = socket.create_connection(self.target)
+            except OSError:
+                return
+            with self.lock:
+                self.open += [client, upstream]
+            for a, b in ((client, upstream), (upstream, client)):
+                threading.Thread(target=self.copy, args=(a, b), daemon=True).start()
+
+    @staticmethod
+    def copy(a, b):
+        try:
+            while piece := a.recv(65536):
+                b.sendall(piece)
+        except OSError:
+            pass
+        for s in (a, b):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def obey(self):
+        while True:
+            c, _ = self.control.accept()
+            word = c.recv(200).split()[1].strip(b"/")  # "GET /off HTTP/1.1"
+            if word == b"off" and self.on:
+                self.on = False
+                self.server.shutdown(socket.SHUT_RDWR)  # wakes accept()
+                self.server.close()
+                with self.lock:
+                    for s in self.open:
+                        try:
+                            s.shutdown(socket.SHUT_RDWR)
+                        except OSError:
+                            pass
+                    self.open = []
+            elif word == b"on" and not self.on:
+                self.server = socket.create_server(("127.0.0.1", self.port))
+                self.on = True
+                threading.Thread(target=self.listen, args=(self.server,), daemon=True).start()
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            c.close()
 
 
 def podman(*args):
@@ -125,14 +188,19 @@ deuxième ligne" > /tmp/fr.srt
 
     (data / "tmp").mkdir(parents=True, exist_ok=True)
     (data / "tmp/api-test.cfg").write_text(base)
+    host, port = base.removeprefix("http://").split(":")
+    relay = Relay((host, int(port)))
+    (data / "tmp/api-relay.cfg").write_text(f"{relay.port} {relay.control.getsockname()[1]}")
+    os.environ["RELAY_CONTROL"] = f"http://127.0.0.1:{relay.control.getsockname()[1]}"
     if os.environ.get("JELLYPS3_APP"):
         (data / "config").mkdir(exist_ok=True)
         (data / "config/session.cfg").unlink(missing_ok=True)
-        settings = f"language=fr\nserver={base}\n".encode()
+        through = f"http://127.0.0.1:{relay.port}"  # so that a script can cut it, with RELAY_CONTROL
+        settings = f"language=fr\nserver={through}\n".encode()
         (data / "config/settings.cfg").write_bytes(settings + b"#crc=%08x\n" % zlib.crc32(settings))
         me = call("GET", "/Users/Me", token=admin)
         if os.environ["JELLYPS3_APP"] == "session":
-            text = f"server={base}\ntoken={admin}\nuser_id={me['Id']}\nuser_name=tester\n".encode()
+            text = f"server={through}\ntoken={admin}\nuser_id={me['Id']}\nuser_name=tester\n".encode()
             (data / "config/session.cfg").write_bytes(text + b"#crc=%08x\n" % zlib.crc32(text))
         # Something to resume, on the home page.
         for film, percent in (("Long", 40), ("Direct", 40), ("Convert", 75)):

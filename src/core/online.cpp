@@ -365,7 +365,10 @@ void Online::run_restore(JellyfinApi* api) {
     forget_session();
     platform::Lock lock(mutex_);
     session_ = Session();
-    state_.signed_in = false;
+    state_.signed_in = state_.verified = false;
+    state_.user_name.clear();
+    state_.account = r;  // whatever was being done: the sign-in screen tells why
+    pages_.clear();
   } else if (r.ok()) {
     LOGI("session restored");
     platform::Lock lock(mutex_);
@@ -460,7 +463,8 @@ void Online::run_browse(JellyfinApi* api) {
   }
   const ApiResult r = page.result;
   give(&page);
-  finish(r);
+  if (r.error == kApiSession) run_restore(api);  // revoked, or only this refused: the server knows
+  else finish(r);
 }
 
 namespace {
@@ -549,7 +553,8 @@ void Online::run_home(JellyfinApi* api, const Session& s) {
   }
   const ApiResult r = page.result;
   give(&page);
-  finish(r);
+  if (r.error == kApiSession) run_restore(api);  // revoked, or only this refused: the server knows
+  else finish(r);
 }
 
 void Online::report(int what, uint32_t position_ms) {
@@ -690,7 +695,8 @@ void Online::run_play(JellyfinApi* api) {
     playing_.told = false;
   }
   if (stopped) r = ApiResult();  // the user stopped: not an error
-  finish(r);
+  if (r.error == kApiSession && r.status == 401) run_restore(api);
+  else finish(r);
 }
 
 void Online::job_stopped(void* self) {

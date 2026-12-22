@@ -215,3 +215,12 @@ and `config/session.cfg` in USRDIR by FTP, the application being closed:
 45. Quick Connect with the code, up to "All set", then the home page.
 46. Settings, Account, sign out, then Circle: the sign-in screen comes back without asking for the server.
 47. Network cable unplugged at the first launch: the screen says that the console is not connected.
+
+Version 0.9.5, not done yet:
+
+48. During a film, unplug the network cable: the film goes on for what was received, then says that it is
+    trying again. Plug it back within five minutes: it goes on from the same place. Note how long it takes.
+49. During a film, restart the Jellyfin server: same thing.
+50. In Jellyfin's dashboard, remove the console from the devices, then open a library: the sign-in screen, with
+    the reason.
+51. A film of two hours, or a pause of more than one, without anything odd.

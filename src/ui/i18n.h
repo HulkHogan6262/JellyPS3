@@ -91,6 +91,7 @@
   X(HintPlay, "Play", "Lire")                                                                  \
   X(HintRefresh, "Refresh", "Actualiser")                                                      \
   X(PlayWait, "Loading...", "Chargement...")                                                   \
+  X(PlayLost, "Connection lost, trying again...", "Connexion perdue, nouvel essai...") \
   X(PlayWaits, "waits", "attentes")                                                            \
   X(Keyboard, "Keyboard", "Clavier")                                                           \
   X(ErrKeyboard, "The console refused to open it", "La console a refusé de l'ouvrir")          \

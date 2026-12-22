@@ -628,6 +628,7 @@ void App::play_from(uint32_t ms) {
   streaming_ = picture_ = film_.seeking = false;
   film_.start_ms = film_.position_ms = ms;
   film_.again = true;
+  film_.retry_at = 0;
   want_play_ = true;
 }
 
@@ -713,6 +714,13 @@ void App::choose_track(const TrackRow& row) {
   if (restart) play_from(film_.position_ms);
 }
 
+namespace {
+const uint64_t kGiveUpUs = 5 * 60 * 1000000ull;
+
+// The server itself refused, as opposed to being absent, starting (503) or behind a proxy that says so.
+bool answered(const ApiResult& r) { return r.error != kApiHttp && !r.ok() && r.status < 502; }
+}  // namespace
+
 void App::update_film(uint32_t hit, uint32_t nav) {
   if (online_.take_tracks(&film_.tracks)) {
     film_.have_tracks = true;
@@ -750,6 +758,8 @@ void App::update_film(uint32_t hit, uint32_t nav) {
   if (player_.active() && player_.position(now_, &film_.position_ms)) {
     if (film_.length_ms) film_.position_ms = std::min(film_.position_ms, film_.length_ms);
     online_.progress(film_.position_ms, player_.paused());
+    film_.lost = false;
+    film_.tries = 0;
     if (film_.position_ms > film_.start_ms + 60000) film_.retries = 0;
   }
   if (hit) film_.shown_until = now_ + kBarUs;
@@ -773,14 +783,23 @@ void App::update_film(uint32_t hit, uint32_t nav) {
   }
 
   if (want_play_) {
-    try_play();
+    // Only once the last try is over is its reason known.
+    if (now_ < film_.retry_at || net_.activity != kActNone) return;
+    if (film_.lost && film_.tries >= 3 && answered(net_.playback)) leave_film();
+    else try_play();
   } else if (player_.finished(now_)) {
     const bool cut = film_.length_ms && film_.position_ms + 15000 < film_.length_ms;
-    if (cut && player_.shown() && !player_.error() && film_.retries < 3) {
-      // A long pause or a failure of the network closed the connection.
-      film_.retries++;
-      LOGW("the film was cut: starting again from there");
+    const bool shown = player_.shown() != 0;
+    if (!film_.lost || shown) film_.lost_at = now_;
+    // A film that never started tells its error at once. One that did waits for the server, which may
+    // be restarting; but not for ever if it is always cut again after a few pictures.
+    if (cut && !player_.error() && (shown ? film_.retries < 3 : film_.again && now_ - film_.lost_at < kGiveUpUs)) {
+      if (shown) film_.retries++;
+      else film_.tries++;
+      film_.lost = true;
+      LOGW("the film was cut: try %d from there", film_.tries + 1);
       play_from(film_.position_ms);
+      film_.retry_at = now_ + std::min(film_.tries, 5) * 2000000ull;
     } else {
       if (!cut && film_.length_ms && player_.shown()) {
         film_.position_ms = film_.length_ms;
@@ -894,7 +913,7 @@ void App::draw_film(DrawList* l) {
   if (!bar) return;
   l->gradient_v(0, 470, kLayoutW, kLayoutH - 470, rgb(0x080B18, 0), rgb(0x080B18, 0.95f));
   const float y = 590, w = kLayoutW - 2 * kMarginX;
-  const std::string state = film_.seeking ? "" : loading ? t(kStrPlayWait) : film_.fetching ? t(kStrTracksLoading) : "";
+  const std::string state = film_.seeking ? "" : loading ? t(film_.lost ? kStrPlayLost : kStrPlayWait) : film_.fetching ? t(kStrTracksLoading) : "";
   l->text(kFontTitle, kMarginX, 530, l->fit(kFontTitle, film_.name, w - (state.empty() ? 0 : l->text_width(kFontBody, state) + 30)), kText);
   if (!state.empty()) l->text(kFontBody, kLayoutW - kMarginX, 538, state, kMuted, kAlignRight);
   if (paused) {

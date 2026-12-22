@@ -252,6 +252,16 @@ Browser::Wish Browser::update(uint32_t hit, uint32_t nav, const OnlineState& net
   }
   MediaPage page;
   while (online->take_page(&page)) receive(&page);
+  // The server is only absent: it, or the network, may come back while nobody touches anything.
+  const ApiResult& why = top().result;
+  if (!top().failed || why.error != kApiHttp || why.http == kHttpCertificate || why.http == kHttpClock || why.http == kHttpInsecure) {
+    failed_us_ = 0;
+  } else if (!failed_us_) {
+    failed_us_ = platform::time_us();
+  } else if (platform::time_us() - failed_us_ > 15000000) {
+    top().failed = false;
+    failed_us_ = 0;
+  }
   if (hit & kStart) return kSettings;
   if (!pending_search_.empty()) {
     MediaQuery q;

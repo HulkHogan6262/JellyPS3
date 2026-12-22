@@ -19,8 +19,7 @@ int port(const char* name) {
 }
 
 HttpClient* make_client(const char* ca, const char* extra) {
-  static const bool net = platform::net_start();
-  CHECK(net);
+  CHECK(platform::net_start());  // each time: net_discovery closes it
   HttpClient* c = new HttpClient;
   CHECK(c->init(data_path(ca), data_path(extra)));
   const char* servers[] = {"good", "other", "http", "tls12", "tls13", "tls10", "wronghost",
@@ -32,9 +31,10 @@ HttpClient* make_client(const char* ca, const char* extra) {
   }
   return c;
 }
+HttpClient* g_client = nullptr;
 HttpClient& client() {
-  static HttpClient* c = make_client("tmp/net-ca.pem", "tmp/none.pem");
-  return *c;
+  if (!g_client) g_client = make_client("tmp/net-ca.pem", "tmp/none.pem");
+  return *g_client;
 }
 
 std::string url(const char* server, const char* path, const char* scheme = "https") {
@@ -257,6 +257,8 @@ TEST(net_without_waiting) {
 }
 
 TEST(net_discovery) {
+  delete g_client;  // Online closes the network when it ends: no client may outlive that
+  g_client = nullptr;
   Online o;
   CHECK(o.start("", "test"));
   const auto wait = [&]() {
@@ -272,4 +274,25 @@ TEST(net_discovery) {
   const uint64_t start = platform::time_us();
   o.cancel();
   CHECK(wait().found.empty() && platform::time_us() - start < 1000000);
+}
+
+// A connection that says nothing any more, without being closed.
+TEST(net_stall) {
+  HttpRequest q;
+  q.url = url("good", "/stall");
+  q.timeout_ms = 0;
+  q.stall_ms = 1000;
+  q.sink = [](void* n, const char*, size_t size) {
+    *static_cast<size_t*>(n) += size;
+    platform::sleep_us(1500000);  // a film on pause: not the server's fault
+    return true;
+  };
+  size_t got = 0;
+  q.sink_arg = &got;
+  HttpResponse r;
+  const uint64_t start = platform::time_us();
+  client().perform(q, &r);
+  const uint64_t took = platform::time_us() - start;
+  CHECK(r.error == kHttpTimeout && got == 7);
+  CHECK(took > 2400000 && took < 4500000);
 }

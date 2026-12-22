@@ -1,6 +1,7 @@
 // Sign-in against the real server started by run.py.
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 
 #include "../test.h"
 #include "core/app.h"
@@ -497,11 +498,13 @@ struct Driver {
   bool inside = true;
   size_t most = 0;
   explicit Driver(const FontAtlas& a) : list(a) {}
+  bool real_time = false;  // needed by a film
   void frame(uint32_t buttons) {
     PadState p;
     p.connected = true;
     p.buttons = buttons;
-    app.update(p, now += 16000);
+    now = real_time ? platform::time_us() : now + 16000;
+    app.update(p, now);
     app.draw(&list);
     most = std::max(most, list.vertices().size());
     for (const Vertex& v : list.vertices()) inside = inside && v.x >= -300 && v.x <= kLayoutW + 300 && v.y >= -0.01f && v.y <= kLayoutH + 0.01f;
@@ -694,4 +697,103 @@ TEST(api_tracks) {
   CHECK(settle(&o).playback.ok());
   CHECK(o.sign_out());
   settle(&o);
+}
+
+// The account is removed from the console on another device, while the application runs.
+TEST(api_revoked_session) {
+  close_http();
+  Online o;
+  CHECK(o.start(server(), kDevice));
+  settle(&o);
+  CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());  // the same device: the first token is refused from now on
+  MediaQuery q;
+  q.kind = MediaQuery::kHome;
+  CHECK(o.browse(q));
+  const OnlineState state = settle(&o);
+  CHECK(!state.signed_in && state.account.error == kApiSession && state.server == server());
+  std::string left;
+  CHECK(!read_file(data_path("config/session.cfg"), &left, 4096));
+  close_http();
+}
+
+// The server restarts: under a page, then during a film.
+TEST(api_server_away) {
+  close_http();
+  std::string text;
+  unsigned port = 0, control = 0;
+  CHECK(read_file(data_path("tmp/api-relay.cfg"), &text, 64) && sscanf(text.c_str(), "%u %u", &port, &control) == 2);
+  const auto relay = [&](const char* word) {
+    HttpRequest q;
+    q.url = format("http://127.0.0.1:%u/%s", control, word);
+    q.allow_http = true;
+    HttpResponse r;
+    http().perform(q, &r);
+    CHECK(r.status == 200);
+  };
+  FontAtlas atlas;
+  CHECK(build_atlas(&atlas));
+  std::string memory(FrameQueue::kMaxFrames * FrameQueue::kFrameSize, 0);
+  std::vector<uint8_t> images(ImageLoader::memory_size());
+  Driver d(atlas);
+  d.real_time = true;
+  App& app = d.app;
+  DisplayInfo display;
+  display.image_memory = images.data();
+  VideoDecoder* d1 = VideoDecoder::create();
+  const bool decoder = d1 != nullptr;
+  delete d1;  // the player makes its own
+  if (decoder) {
+    display.picture_memory = &memory[0];
+    display.picture_memory_size = memory.size();
+  }
+  remove(data_path("config/settings.cfg").c_str());
+  remove(data_path("config/session.cfg").c_str());
+  app.start(display);
+  const auto until = [&](uint32_t seconds, const std::function<bool()>& what) {
+    const uint64_t limit = platform::time_us() + seconds * 1000000ull;
+    while (platform::time_us() < limit) {
+      if (what()) return true;
+      d.frame(0);
+      FrameQueue::Frame f;
+      if (app.watching()) app.video_frame(&f);
+    }
+    return false;
+  };
+  const auto idle = [&]() { return app.online().state().activity == kActNone; };
+  CHECK(until(10, [&]() { return app.set_server(format("http://127.0.0.1:%u", port)); }));
+  CHECK(until(10, [&]() { return app.online().sign_in(kUser, kPassword); }));
+  CHECK(until(10, [&]() { return app.setup().step() == Setup::kReady; }));
+  d.press(kCross);
+  CHECK(d.arrive(MediaQuery::kHome, 1));
+  relay("off");
+  d.press(kCross);  // Films
+  CHECK(until(10, [&]() { return idle() && app.browser().failed(); }));
+  relay("on");
+  CHECK(until(20, [&]() { return idle() && app.browser().ready() && !app.browser().failed(); }));  // by itself
+  if (decoder) {
+    d.press(kRight);
+    d.press(kRight);
+    d.press(kCross);
+    CHECK(d.arrive(MediaQuery::kDetails, 3));
+    d.press(kCross);
+    CHECK(until(30, [&]() { return app.watching() && app.player().shown() > 20; }));
+    relay("off");
+    d.press(kR1);  // what was received in advance is of no use there
+    CHECK(until(20, [&]() { return app.lost(); }));
+    CHECK(!until(8, [&]() { return !app.watching(); }));  // it waits
+    CHECK(app.lost());
+    relay("on");
+    CHECK(until(30, [&]() { return !app.lost() && app.player().shown() > 20; }));
+    CHECK(app.watching());
+    relay("off");
+    d.press(kR1);
+    CHECK(until(20, [&]() { return app.lost(); }));
+    d.press(kCircle);  // and lets go when told to
+    CHECK(!app.watching());
+    relay("on");
+  }
+  CHECK(d.inside);
+  close_http();
 }

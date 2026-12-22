@@ -56,6 +56,9 @@ class App {
   bool set_server(const std::string& typed);
   Online& online() { return online_; }
   void show(Tab tab) { tab_ = tab, settings_ = true; }
+  bool watching() const { return watching_; }
+  bool lost() const { return film_.lost; }
+  const Player& player() const { return player_; }
   bool in_settings() const { return settings_; }
   Browser& browser() { return browser_; }
   const Setup& setup() const { return setup_; }
@@ -158,7 +161,10 @@ class App {
     uint32_t target_ms = 0;
     uint64_t seek_at = 0;       // when to go there
     uint64_t shown_until = 0;   // the bar at the bottom
-    int retries = 0;
+    int retries = 0;            // cuts in a row, each after some pictures
+    bool lost = false;          // since the last cut, no picture
+    uint64_t lost_at = 0, retry_at = 0;
+    int tries = 0;              // without a picture
     PlayOptions options;
     PlayTracks tracks;
     bool have_tracks = false;

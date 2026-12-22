@@ -35,6 +35,9 @@ struct HttpRequest {
   size_t max_response = 4 * 1024 * 1024;
   uint32_t connect_timeout_ms = 10000;
   uint32_t timeout_ms = 30000;  // for everything; 0: no limit, but give up after a minute of silence
+  // Once the body has begun: gives up after this long without a byte, 0: never. The time spent in `sink`
+  // does not count. A connection that dies without a word, as Wi-Fi does, is only known that way.
+  uint32_t stall_ms = 0;
   bool allow_http = false;  // the user chose http://; still limited to local addresses
   const std::atomic<bool>* cancel = nullptr;
 };

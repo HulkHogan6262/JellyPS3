@@ -38,6 +38,7 @@ class Browser {
 
   int depth() const { return int(stack_.size()); }
   MediaQuery::Kind kind() const { return stack_.back().query.kind; }
+  bool failed() const { return stack_.back().failed; }
   bool ready() const { return stack_.back().loaded; }
 
   static const int kPage = 100;  // items per request
@@ -100,6 +101,7 @@ class Browser {
   std::string pending_search_;
   std::string play_id_, play_name_;
   uint32_t play_start_ = 0, play_length_ = 0;
+  uint64_t failed_us_ = 0;    // when the screen on top failed
   bool unsupported_ = false;  // what the user tried to open
   const Context* c_ = nullptr;  // during draw()
   uint64_t last_us_ = 0;

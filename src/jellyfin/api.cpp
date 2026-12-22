@@ -424,6 +424,7 @@ ApiResult JellyfinApi::stream(const Session& session, const std::string& item, c
   q.sink = sink;
   q.sink_arg = arg;
   q.timeout_ms = 0;
+  q.stall_ms = 25000;  // longer than a slow server pauses while converting
   HttpResponse r;
   return send(q, &r);
 }

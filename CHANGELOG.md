@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.5 (unreleased)
+
+- A film whose server goes away waits for it, up to five minutes, and goes on from the same place. Circle
+  leaves at any time. Before, a server that restarted ended the film at once.
+- A connection that dies without being closed is noticed after 25 seconds instead of 60.
+- An account removed or signed out from another device leads to the sign-in screen, which says so, instead
+  of errors until the next start of the application.
+- A page that could not be loaded because the server was away is asked for again every 15 seconds.
+
 ## 0.9.4 (unreleased)
 
 - First launch: language, server, account, then a reminder of the buttons, instead of the settings tabs. The

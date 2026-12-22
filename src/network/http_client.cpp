@@ -10,6 +10,7 @@
 
 #include "core/version.h"
 #include "network/url.h"
+#include "platform/platform.h"
 #include "utils/file.h"
 #include "utils/log.h"
 
@@ -23,6 +24,8 @@ struct Transfer {
   HttpResponse* response;
   CURL* curl;
   bool too_large, insecure;
+  uint64_t heard_us;  // when the sink returned, 0 before the body
+  bool stalled;
 };
 
 size_t on_body(char* data, size_t, size_t n, void* arg) {
@@ -30,7 +33,11 @@ size_t on_body(char* data, size_t, size_t n, void* arg) {
   long status = 0;
   curl_easy_getinfo(t->curl, CURLINFO_RESPONSE_CODE, &status);
   if (t->request->sink && status >= 300) return n;  // an error page is not the data asked for
-  if (t->request->sink) return t->request->sink(t->request->sink_arg, data, n) ? n : 0;
+  if (t->request->sink) {
+    const bool more = t->request->sink(t->request->sink_arg, data, n);
+    t->heard_us = platform::time_us();
+    return more ? n : 0;
+  }
   if (t->response->body.size() + n > t->request->max_response) {
     t->too_large = true;
     return 0;
@@ -40,8 +47,11 @@ size_t on_body(char* data, size_t, size_t n, void* arg) {
 }
 
 int on_progress(void* arg, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-  const std::atomic<bool>* cancel = static_cast<Transfer*>(arg)->request->cancel;
-  return cancel && *cancel;
+  Transfer* t = static_cast<Transfer*>(arg);
+  const std::atomic<bool>* cancel = t->request->cancel;
+  if (cancel && *cancel) return 1;
+  t->stalled = t->request->stall_ms && t->heard_us && platform::time_us() - t->heard_us > t->request->stall_ms * 1000ull;
+  return t->stalled;
 }
 
 // Last check before the request leaves, redirects included, when the address is known.
@@ -90,6 +100,7 @@ CURLcode on_tls_config(CURL*, void* config, void* chain) {
 HttpError translate(CURLcode code, const Transfer& t) {
   if (t.too_large) return kHttpTooLarge;
   if (t.insecure) return kHttpInsecure;
+  if (t.stalled) return kHttpTimeout;
   switch (code) {
     case CURLE_OK: return kHttpOk;
     case CURLE_URL_MALFORMAT:
@@ -250,7 +261,7 @@ bool HttpClient::prepare(Exchange* e) {
   CURL* c = curl_;
   curl_easy_reset(c);  // options only: connections stay open for reuse
   Transfer& t = e->transfer;
-  t = Transfer{&req, res, c, false, false};
+  t = Transfer{&req, res, c, false, false, 0, false};
   e->detail[0] = 0;
   curl_easy_setopt(c, CURLOPT_ERRORBUFFER, e->detail);
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);

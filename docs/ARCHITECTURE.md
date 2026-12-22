@@ -42,6 +42,9 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
 - **First launch:** `Setup` stands in for `Browser` while nobody is signed in: language, server, account. Like
   it, it returns wishes to `App`; it starts `Online` actions itself, one at a time, and leaves a screen only
   on their result. `Online::discover` finds local servers and is cancelled by the next action.
+- **Server away:** a film that had started is asked for again from its place, after 0, 2, 4... 10 s, for five
+  minutes; three refusals by a server that does answer end it. A 401 is confirmed with `/Users/Me` before the
+  session is forgotten, since a proxy or one refused item must not sign anyone out.
 - **Large libraries:** the server gives the total, and items come by pages of 100 around the selection.
   Six pages at most stay in memory, whatever the size of the library.
 - **Home page:** up to 8 libraries of recent additions, each its own request. The raw answers are kept in

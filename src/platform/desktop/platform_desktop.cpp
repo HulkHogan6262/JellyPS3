@@ -1,0 +1,116 @@
+#include <pthread.h>
+#include <semaphore.h>
+#include <sys/random.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include "platform/platform.h"
+
+namespace platform {
+
+uint64_t time_us() {
+  timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return uint64_t(t.tv_sec) * 1000000 + t.tv_nsec / 1000;
+}
+void sleep_us(uint32_t us) { usleep(us); }
+
+// The limits that matter are the console's: nothing meaningful to report here.
+bool memory_info(MemoryInfo*) { return false; }
+
+bool random_bytes(void* out, size_t size) {
+  uint8_t* p = static_cast<uint8_t*>(out);
+  while (size) {
+    const ssize_t n = getrandom(p, size, 0);
+    if (n <= 0) return false;
+    p += n;
+    size -= n;
+  }
+  return true;
+}
+
+const char* data_dir() {
+  static std::string dir;
+  if (dir.empty()) {
+    const char* env = getenv("JELLYPS3_DATA");
+    dir = env ? env : "build/desktop-data";
+    if (dir[dir.size() - 1] != '/') dir += '/';
+  }
+  return dir.c_str();
+}
+
+bool disk_free(const char* path, uint64_t* bytes) {
+  struct statvfs s;
+  if (statvfs(path, &s) != 0) return false;
+  *bytes = uint64_t(s.f_bavail) * s.f_frsize;
+  return true;
+}
+
+bool make_dir(const char* path) {
+  struct stat st;
+  return mkdir(path, 0777) == 0 || (stat(path, &st) == 0 && S_ISDIR(st.st_mode));
+}
+
+bool sync_file(FILE* f) { return fflush(f) == 0 && fsync(fileno(f)) == 0; }
+
+const char* system_language() {
+  const char* l = getenv("LANG");
+  return l && strncmp(l, "fr", 2) == 0 ? "fr" : "en";
+}
+
+Mutex::Mutex() : impl_(new pthread_mutex_t) {
+  pthread_mutex_init(static_cast<pthread_mutex_t*>(impl_), nullptr);
+}
+Mutex::~Mutex() {
+  pthread_mutex_destroy(static_cast<pthread_mutex_t*>(impl_));
+  delete static_cast<pthread_mutex_t*>(impl_);
+}
+void Mutex::lock() { pthread_mutex_lock(static_cast<pthread_mutex_t*>(impl_)); }
+void Mutex::unlock() { pthread_mutex_unlock(static_cast<pthread_mutex_t*>(impl_)); }
+
+Semaphore::Semaphore(int) : impl_(new sem_t) { sem_init(static_cast<sem_t*>(impl_), 0, 0); }
+Semaphore::~Semaphore() {
+  sem_destroy(static_cast<sem_t*>(impl_));
+  delete static_cast<sem_t*>(impl_);
+}
+void Semaphore::post() { sem_post(static_cast<sem_t*>(impl_)); }
+void Semaphore::wait() {
+  while (sem_wait(static_cast<sem_t*>(impl_)) != 0) {}
+}
+
+namespace {
+struct Start {
+  void (*fn)(void*);
+  void* arg;
+  pthread_t id;
+};
+void* entry(void* p) {
+  Start* s = static_cast<Start*>(p);
+  s->fn(s->arg);
+  return nullptr;
+}
+}  // namespace
+
+bool Thread::start(const char*, void (*fn)(void*), void* arg, size_t) {
+  Start* s = new Start;
+  s->fn = fn;
+  s->arg = arg;
+  if (pthread_create(&s->id, nullptr, entry, s) != 0) { delete s; return false; }
+  impl_ = s;
+  return true;
+}
+void Thread::join() {
+  Start* s = static_cast<Start*>(impl_);
+  if (!s) return;
+  pthread_join(s->id, nullptr);
+  delete s;
+  impl_ = nullptr;
+}
+
+}  // namespace platform

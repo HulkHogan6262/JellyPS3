@@ -6,15 +6,15 @@
 PS3 consoles with CFW or HEN, built only with free tools (PSL1GHT).
 
 > **Early development: it browses the films and series of a Jellyfin server and plays them.
-> Version 0.9.1 is confirmed on one PS3 with HEN; languages and subtitles (0.9.3) only in the RPCS3
-> emulator so far. CFW is not tested yet.**
+> Version 0.9.3 is confirmed on one PS3 with HEN, except picture subtitles (Blu-ray, DVD), never tried
+> with a real file. CFW is not tested yet.**
 
 ## Status
 
 | | |
 |---|---|
 | **Works** | PKG with XMB icon and background, RSX interface at 60 FPS, controller, English and French, settings kept between launches, storage self-check, rotating log, HTTPS with TLS 1.2 and 1.3 and full certificate checks, server address entry and check, sign-in by password or Quick Connect, session kept between launches, speed measurement |
-| **Started** | Video: H.264 decoding by the console, 720p and 1080p, 117 and 64 pictures per second on a HEN console. A built-in 1080p clip plays without a dropped picture; its AAC sound is in step and without gaps. Films and episodes play from the server, which converts what the console cannot decode. Interface: home page, libraries, series by season, page of a film, search, posters kept on the disk. Pause, seeking, resuming, position shared with the other Jellyfin clients. RPCS3 only so far: choice of audio track, subtitles, 720p conversions |
+| **Started** | Video: H.264 decoding by the console, 720p and 1080p, 117 and 64 pictures per second on a HEN console. A built-in 1080p clip plays without a dropped picture; its AAC sound is in step and without gaps. Films and episodes play from the server, which converts what the console cannot decode. Interface: home page, libraries, series by season, page of a film, search, posters kept on the disk. Pause, seeking, resuming, position shared with the other Jellyfin clients. Choice of audio track, subtitles, 720p conversions |
 | **Not started** | Remote control |
 | **Not possible** | IPv6 with the current SDK; local decoding of HEVC, VP9, AV1 and HDR (the server will transcode) |
 
@@ -34,7 +34,7 @@ PS3 consoles with CFW or HEN, built only with free tools (PSL1GHT).
 4. Playback proof of concept: H.264 with AAC, from the server (done, confirmed on a HEN console)
 5. Persistent image and metadata cache (done, confirmed on a HEN console)
 6. Interface: home, libraries, series, film page, search (done, confirmed on a HEN console)
-7. Player integration: pause, seeking, resuming, progress (done, confirmed on a HEN console); tracks and subtitles (done, in RPCS3; not confirmed on a console)
+7. Player integration: pause, seeking, resuming, progress (done, confirmed on a HEN console); tracks and subtitles (done, confirmed on a HEN console except picture subtitles)
 8. Optimisation and first alpha
 
 ## Licence

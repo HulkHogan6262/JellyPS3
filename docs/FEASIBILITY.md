@@ -195,7 +195,7 @@ Version 0.9.2, not done yet:
 
 38. Home page: "Continue watching" and "Next up" show wide pictures, sharp, with the title below.
 
-Version 0.9.3, not done yet:
+Version 0.9.3, reported as good on the HEN console, without details by item. Not done: 41, picture subtitles:
 
 39. During a film, Triangle: the languages of the film. Another audio track: the film goes on from the
     same place in that language.

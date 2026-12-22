@@ -47,6 +47,7 @@ s32 SystemKeyboard::open(const TextRequest& request, bool fallback) {
       layouts = OSK_FULLKEY_PANEL;
       break;
     case TextRequest::kName:
+    case TextRequest::kSearch:
       param.allowedPanels = OSK_PANEL_TYPE_DEFAULT;
       param.firstViewPanel = OSK_PANEL_TYPE_DEFAULT;
       if (fallback) {

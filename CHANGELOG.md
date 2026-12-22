@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.0 (unreleased)
+
+- Home page: libraries, what was started on another device, next episodes, recent additions. The
+  last one shows at once at start-up, then is refreshed.
+- Each library on its own page, whatever its size: items are fetched as the selection moves.
+  L1/R1 and L2/R2 move faster.
+- Series by season, with the pictures, summaries and lengths of the episodes.
+- Page of a film or an episode: summary, rating, genres, format, background picture.
+- Search among films, series and episodes, with the console's keyboard (Triangle).
+- Items already watched, started, and the number of episodes left are shown.
+- The former tabs are now the settings: START opens them. The Films tab is gone.
+- Not there yet: a started film plays from its beginning, and the console does not tell the server
+  what it plays. Music, books, photos and live television libraries are not shown.
+
 ## 0.8.0 (unreleased)
 
 - Films tab: posters, two rows of eight. An episode shows the poster of its series.

@@ -34,16 +34,18 @@ each build because the signing tool draws its keys from the clock; compare
 | `make test-ps3` | The same tests as a PS3 program in RPCS3: big-endian, LV2 file system |
 | `make test-net`, `make test-net-ps3` | HTTP and TLS client against local servers with good and bad certificates |
 | `make test-online`, `make test-online-ps3` | Same client against public servers; needs Internet access |
-| `make test-api`, `make test-api-ps3` | Sign-in, film list and streaming against a real Jellyfin server in a throwaway Podman container |
+| `make test-api`, `make test-api-ps3` | Sign-in, lists, search, streaming and the interface itself against a real Jellyfin server in a throwaway Podman container |
 | `make test-tls-ps3` | mbedTLS known-answer tests as a PS3 program |
 | `make desktop && build/desktop/jellyps3` | The interface in a window. Arrows, Q/W = L1/R1, T = Triangle, Enter = Cross |
 | `build/desktop/jellyps3 --screenshot out.ppm --tab 1 --lang fr --size 1920x1080` | One picture |
 | `build/desktop/jellyps3 --server https://...` | Sets the server and checks it; also works with `--screenshot` |
+| `JELLYPS3_DATA=dir JELLYPS3_APP=session tests/jellyfin/run.py dir -- build/desktop/jellyps3 --screenshot out.ppm --press ".dx."` | The interface signed in to a test server, after these keys (see `main.cpp`) |
 | `make run-rpcs3` | The installed application in RPCS3 |
 
 RPCS3 runs use a private configuration in `build/rpcs3`. The firmware is copied from
 `~/.config/rpcs3`, where you must have installed it. Set `RPCS3_BIN` if it is not found.
-The first run compiles firmware modules and takes longer.
+The first run of each program compiles it, and the firmware modules, and takes longer. Sound is off
+unless `RPCS3_AUDIO=Cubeb`. `RPCS3_INSTANCE=name` uses a separate copy, to run several at once.
 
 To drive it: `RPCS3_HOOK='sleep 2; scripts/rpcs3-keys.py e shot:build/a.png' scripts/run-rpcs3.sh -m 'I ready' <EBOOT.BIN>`.
 

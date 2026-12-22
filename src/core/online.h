@@ -10,7 +10,34 @@
 #include "player/byte_queue.h"
 #include "tls/cipher_speed.h"
 
-enum Activity { kActNone, kActCheck, kActRestore, kActSignIn, kActQuickConnect, kActSignOut, kActMeasure, kActLibrary, kActPlay };
+enum Activity { kActNone, kActCheck, kActRestore, kActSignIn, kActQuickConnect, kActSignOut, kActMeasure, kActBrowse, kActPlay };
+
+// What the interface wants to show next.
+struct MediaQuery {
+  enum Kind { kNone, kHome, kList, kSeries, kDetails } kind = kNone;
+  MediaList list{MediaList::kViews};  // kList
+  std::string id;                      // kSeries, kDetails
+  bool operator==(const MediaQuery& o) const {
+    return kind == o.kind && id == o.id && list.kind == o.list.kind && list.id == o.list.id && list.extra == o.list.extra &&
+           list.start == o.list.start;
+  }
+};
+
+struct Shelf {
+  MediaList::Kind kind;
+  std::string library;  // for kLatest: its name
+  std::vector<MediaItem> items;
+};
+
+struct MediaPage {
+  MediaQuery query;
+  ApiResult result;
+  bool kept = false;             // read from the disk: the server's answer follows
+  std::vector<Shelf> shelves;    // kHome
+  std::vector<MediaItem> items;  // kHome: libraries; kList: items; kSeries: seasons
+  int total = 0;
+  MediaItem item;                // kSeries, kDetails
+};
 
 struct OnlineState {
   Activity activity = kActNone;
@@ -28,9 +55,7 @@ struct OnlineState {
   std::string code;        // Quick Connect code to show, empty before it is known
   ApiResult account;       // result of the last account action
 
-  int library_version = 0;  // changes when videos() does
-  int library_total = 0, library_start = 0;
-  ApiResult library;        // last listing or playback
+  ApiResult playback;       // the last one
 
   bool measured = false;
   float download = 0;      // MB/s
@@ -53,9 +78,8 @@ class Online : public ImageSource {
   bool quick_connect();
   bool sign_out();
   bool measure();
-  static const int kPage = 100;
-  bool list_videos(int start);
-  std::vector<VideoItem> videos();
+  bool browse(const MediaQuery& query);
+  bool take_page(MediaPage* out);  // the next answer, if there is one
   // Fills `out` until the end of the video or cancel(). `out` must outlive the action.
   bool play(const std::string& item, ByteQueue* out);
   void cancel();
@@ -78,7 +102,9 @@ class Online : public ImageSource {
   void run_sign_in(JellyfinApi* api);
   void run_quick_connect(JellyfinApi* api);
   void run_measure(JellyfinApi* api);
-  void run_library(JellyfinApi* api);
+  void run_browse(JellyfinApi* api);
+  void run_home(JellyfinApi* api, const Session& session);
+  void give(MediaPage* page);
   void run_play(JellyfinApi* api);
   static bool on_stream(void* self, const char* data, size_t size);
   void adopt(const Session& session);
@@ -101,8 +127,8 @@ class Online : public ImageSource {
   OnlineState state_;
   Session session_;
   std::string user_, password_;
-  std::vector<VideoItem> videos_;
-  int start_ = 0;
+  MediaQuery query_;
+  std::vector<MediaPage> pages_;
   std::string item_;
   ByteQueue* stream_ = nullptr;
 };

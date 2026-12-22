@@ -12,11 +12,21 @@ const uint32_t kFramesInFlight = 3;
 const uint64_t kRetryBusyUs = 300000, kRetryErrorUs = 20000000, kRetryNoneUs = 600000000;
 
 std::string key_of(const ImageRef& i) {
-  return i.item + "-" + i.tag + format("-%dx%d", ImageLoader::kWidth, ImageLoader::kHeight);
+  const ImageLoader::Size& size = ImageLoader::kSizes[i.kind];
+  return i.item + "-" + i.tag + format("-%dx%d", size.width, size.height);
 }
 }  // namespace
 
-bool ImageLoader::start(void* memory, size_t size, DiskCache* cache, const std::string& dir, const std::string& index,
+// Posters: six screens of them.
+const ImageLoader::Size ImageLoader::kSizes[kImageKinds] = {{192, 288, 96}, {256, 144, 24}, {384, 576, 4}, {960, 540, 3}};
+
+size_t ImageLoader::memory_size() {
+  size_t n = 0;
+  for (const Size& s : kSizes) n += s.bytes() * s.count;
+  return n;
+}
+
+bool ImageLoader::start(void* memory, DiskCache* cache, const std::string& dir, const std::string& index,
                         uint64_t limit, ImageSource* source) {
   memory_ = static_cast<uint8_t*>(memory);
   cache_ = cache;
@@ -24,7 +34,15 @@ bool ImageLoader::start(void* memory, size_t size, DiskCache* cache, const std::
   dir_ = dir;
   index_ = index;
   limit_ = limit;
-  slots_.assign(memory ? size / kBytes : 0, Slot());
+  slots_.clear();
+  size_t offset = 0;
+  for (int k = 0; memory && k < kImageKinds; k++)
+    for (int i = 0; i < kSizes[k].count; i++, offset += kSizes[k].bytes()) {
+      Slot s;
+      s.image.kind = ImageKind(k);
+      s.offset = offset;
+      slots_.push_back(s);
+    }
   stopping_ = false;
   started_ = thread_.start("jellyps3-image", thread_main, this, 128 * 1024);
   return started_;
@@ -66,7 +84,7 @@ const uint8_t* ImageLoader::get(const ImageRef& image) {
   Slot* s = find(image);
   if (!s) return nullptr;
   s->used = frame_;
-  return s->state == kReady ? memory_ + (s - slots_.data()) * kBytes : nullptr;
+  return s->state == kReady ? memory_ + s->offset : nullptr;
 }
 
 bool ImageLoader::failed_recently(const ImageRef& image) {
@@ -94,11 +112,11 @@ bool ImageLoader::take(ImageRef* image, int* slot) {
     if (find(i) || failed_recently(i)) continue;
     Slot* best = nullptr;
     for (Slot& s : slots_) {
-      if (s.state == kLoading) continue;
+      if (s.state == kLoading || s.image.kind != i.kind) continue;
       if (s.state == kReady && s.used + kFramesInFlight >= frame_) continue;
       if (!best || (best->state == kReady && (s.state == kFree || s.used < best->used))) best = &s;
     }
-    if (!best) return false;
+    if (!best) continue;
     best->state = kLoading;
     best->image = *image = i;
     best->used = frame_;
@@ -110,6 +128,7 @@ bool ImageLoader::take(ImageRef* image, int* slot) {
 
 void ImageLoader::load(const ImageRef& image, int slot) {
   const std::string key = key_of(image);
+  const Size& size = kSizes[image.kind];
   std::string file;
   std::vector<uint8_t> pixels;
   uint64_t decode = 0;
@@ -119,17 +138,17 @@ void ImageLoader::load(const ImageRef& image, int slot) {
   for (int attempt = 0; attempt < 2 && result != kImageOk; attempt++) {
     disk = attempt == 0 && cache_->get(key, &file);
     if (!disk) {
-      result = source_->fetch_image(image, kWidth, kHeight, &file);
+      result = source_->fetch_image(image, size.width, size.height, &file);
       if (result != kImageOk) break;
     }
     const uint64_t t = platform::time_us();
-    result = decode_image(file, kWidth, kHeight, &pixels) ? kImageOk : kImageError;
+    result = decode_image(file, size.width, size.height, image.kind != kImageBackdrop, &pixels) ? kImageOk : kImageError;
     decode = platform::time_us() - t;
     if (result == kImageOk && !disk) cache_->put(key, file);
     if (result != kImageOk && disk) cache_->remove(key);
     if (!disk) break;
   }
-  if (result == kImageOk) memcpy(memory_ + size_t(slot) * kBytes, pixels.data(), kBytes);
+  if (result == kImageOk) memcpy(memory_ + slots_[slot].offset, pixels.data(), size.bytes());
 
   platform::Lock lock(mutex_);
   Slot& s = slots_[slot];
@@ -140,7 +159,7 @@ void ImageLoader::load(const ImageRef& image, int slot) {
     stats_.decode_us += uint32_t(decode);
     return;
   }
-  s = Slot();
+  s.state = kFree;
   if (result != kImageBusy) stats_.failed++;
   if (retry_.size() > 1000) retry_.clear();
   retry_[key] = platform::time_us() + (result == kImageBusy ? kRetryBusyUs : result == kImageNone ? kRetryNoneUs : kRetryErrorUs);

@@ -1,5 +1,7 @@
 #include "jellyfin/api.h"
 
+#include <algorithm>
+
 #include <cJSON.h>
 
 #include "core/version.h"
@@ -18,10 +20,7 @@ class Json {
     const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, key);
     return cJSON_IsString(v) && v->valuestring ? v->valuestring : "";
   }
-  const cJSON* array(const char* key) const {
-    const cJSON* a = cJSON_GetObjectItemCaseSensitive(root_, key);
-    return cJSON_IsArray(a) ? a->child : nullptr;
-  }
+  const cJSON* root() const { return root_; }
   int number(const char* key) const { return int(number(root_, key)); }
   static double number(const cJSON* o, const char* key) {
     const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, key);
@@ -207,65 +206,166 @@ ApiResult JellyfinApi::sign_out(const Session& session) {
   return send(q, &r);
 }
 
-void JellyfinApi::parse_videos(const std::string& body, std::vector<VideoItem>* out, int* total) {
-  out->clear();
-  const Json j(body);
-  *total = j.number("TotalRecordCount");
-  for (const cJSON* i = j.array("Items"); i; i = i->next) {
-    VideoItem v;
-    v.id = Json::text(i, "Id");
-    v.name = Json::text(i, "Name");
-    v.year = int(Json::number(i, "ProductionYear"));
-    v.seconds = uint32_t(Json::number(i, "RunTimeTicks") / 1e7);
-    v.image_item = v.id;
-    v.image_tag = Json::text(cJSON_GetObjectItemCaseSensitive(i, "ImageTags"), "Primary");
-    // The image of an episode is a still: the poster is the one of its series.
-    const std::string poster = Json::text(i, "SeriesPrimaryImageTag");
-    if (!poster.empty()) {
-      v.image_item = Json::text(i, "SeriesId");
-      v.image_tag = poster;
-    }
-    if (!plain_token(v.image_item) || !plain_token(v.image_tag)) v.image_item = v.image_tag = "";
-    const std::string series = Json::text(i, "SeriesName");
-    if (!series.empty())
-      v.name = series + format("  %dx%02d  ", int(Json::number(i, "ParentIndexNumber")), int(Json::number(i, "IndexNumber"))) + v.name;
-    if (plain_token(v.id)) out->push_back(v);
+namespace {
+const cJSON* child(const cJSON* o, const char* key) { return cJSON_GetObjectItemCaseSensitive(o, key); }
+
+ImageRef image_ref(const std::string& item, const std::string& tag, ImageKind kind) {
+  return plain_token(item) && plain_token(tag) ? ImageRef(item, tag, kind) : ImageRef();
+}
+std::string first_text(const cJSON* array) {
+  return cJSON_IsArray(array) && cJSON_IsString(array->child) ? array->child->valuestring : "";
+}
+
+MediaType media_type(const std::string& s) {
+  static const struct { const char* name; MediaType type; } types[] = {
+      {"Movie", kMediaMovie}, {"Series", kMediaSeries}, {"Season", kMediaSeason}, {"Episode", kMediaEpisode},
+      {"Video", kMediaVideo}, {"MusicVideo", kMediaVideo}, {"BoxSet", kMediaFolder}, {"Folder", kMediaFolder},
+      {"CollectionFolder", kMediaLibrary}, {"UserView", kMediaLibrary}};
+  for (const auto& t : types)
+    if (s == t.name) return t.type;
+  return kMediaOther;
+}
+
+// False for what cannot be shown: no identifier that is safe to put in an address.
+bool read_item(const cJSON* i, MediaItem* m) {
+  *m = MediaItem();
+  m->id = Json::text(i, "Id");
+  if (!plain_token(m->id)) return false;
+  m->type = media_type(Json::text(i, "Type"));
+  m->name = Json::text(i, "Name");
+  m->collection = Json::text(i, "CollectionType");
+  m->series = Json::text(i, "SeriesName");
+  m->series_id = Json::text(i, "SeriesId");
+  if (!plain_token(m->series_id)) m->series_id.clear();
+  if (child(i, "IndexNumber")) m->number = int(Json::number(i, "IndexNumber"));
+  if (child(i, "ParentIndexNumber")) m->season = int(Json::number(i, "ParentIndexNumber"));
+  m->year = int(Json::number(i, "ProductionYear"));
+  m->seconds = uint32_t(Json::number(i, "RunTimeTicks") / 1e7);
+  if (const cJSON* u = child(i, "UserData")) {
+    m->position = uint32_t(Json::number(u, "PlaybackPositionTicks") / 1e7);
+    m->played = cJSON_IsTrue(child(u, "Played"));
+    m->unplayed = int(Json::number(u, "UnplayedItemCount"));
+  }
+  const std::string own = Json::text(child(i, "ImageTags"), "Primary"), of_series = Json::text(i, "SeriesPrimaryImageTag");
+  m->poster = image_ref(m->id, own, kImagePoster);
+  if (m->type == kMediaEpisode) m->still = m->poster.as(kImageStill);
+  if (!of_series.empty() && (m->type == kMediaEpisode || !m->poster.valid())) m->poster = image_ref(m->series_id, of_series, kImagePoster);
+  m->backdrop = image_ref(m->id, first_text(child(i, "BackdropImageTags")), kImageBackdrop);
+  if (!m->backdrop.valid())
+    m->backdrop = image_ref(Json::text(i, "ParentBackdropItemId"), first_text(child(i, "ParentBackdropImageTags")), kImageBackdrop);
+  m->overview = Json::text(i, "Overview");
+  return true;
+}
+
+void read_details(const cJSON* i, MediaItem* m) {
+  const double rating = Json::number(i, "CommunityRating");
+  if (rating > 0) m->rating = format("%.1f", rating);
+  m->age = Json::text(i, "OfficialRating");
+  const cJSON* genres = child(i, "Genres");
+  int n = 0;
+  for (const cJSON* g = genres ? genres->child : nullptr; g && n < 4; g = g->next, n++)
+    if (cJSON_IsString(g)) m->genres += (n ? ", " : "") + std::string(g->valuestring);
+  const cJSON* source = child(i, "MediaSources");
+  source = source ? source->child : nullptr;
+  const int chosen = child(source, "DefaultAudioStreamIndex") ? int(Json::number(source, "DefaultAudioStreamIndex")) : -1;
+  const cJSON* streams = child(source, "MediaStreams");
+  for (const cJSON* s = streams ? streams->child : nullptr; s; s = s->next) {
+    const std::string type = Json::text(s, "Type"), title = Json::text(s, "DisplayTitle");
+    if (type == "Video" && m->video.empty()) m->video = title;
+    if (type == "Audio" && (m->audio.empty() || int(Json::number(s, "Index")) == chosen)) m->audio = title;
   }
 }
 
-ApiResult JellyfinApi::list_videos(const Session& session, int start, int limit, std::vector<VideoItem>* out,
-                                   int* total, std::string* raw) {
+std::string escape(const std::string& s) {
+  std::string out;
+  for (char c : s)
+    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) out += c;
+    else out += format("%%%02X", unsigned(uint8_t(c)));
+  return out;
+}
+}  // namespace
+
+bool JellyfinApi::parse_items(const std::string& body, std::vector<MediaItem>* out, int* total) {
+  out->clear();
+  *total = 0;
+  const Json j(body);
+  const cJSON* list = cJSON_IsArray(j.root()) ? j.root() : child(j.root(), "Items");  // "latest" is a bare array
+  if (!cJSON_IsArray(list)) return false;
+  MediaItem m;
+  for (const cJSON* i = list->child; i; i = i->next)
+    if (read_item(i, &m)) out->push_back(m);
+  *total = std::max(j.number("TotalRecordCount"), int(out->size()));
+  return true;
+}
+
+ApiResult JellyfinApi::items(const Session& session, const MediaList& l, std::vector<MediaItem>* out, int* total,
+                             std::string* raw) {
   out->clear();
   *total = 0;
   ApiResult result;
-  if (session.server != server_) {
+  const bool needs_id = l.kind == MediaList::kLatest || l.kind >= MediaList::kLibrary;
+  if (session.server != server_ || (needs_id && l.kind != MediaList::kSearch && !plain_token(l.id)) ||
+      (l.kind == MediaList::kEpisodes && !plain_token(l.extra))) {
     result.error = kApiSession;
     return result;
   }
-  HttpRequest q = request(format("/Items?userId=%s&recursive=true&includeItemTypes=Movie,Episode&sortBy=SeriesSortName,"
-                                 "ParentIndexNumber,IndexNumber,SortName&startIndex=%d&limit=%d&enableImageTypes=Primary&imageTypeLimit=1"
-                                 "&enableUserData=false&isMissing=false",
-                                 session.user_id.c_str(), start, limit), session.token);
-  q.max_response = 2 * 1024 * 1024;
+  std::string path;
+  const std::string page = format("&startIndex=%d&limit=%d", l.start, l.limit);
+  switch (l.kind) {
+    case MediaList::kViews: path = "/UserViews?"; break;
+    case MediaList::kResume: path = "/UserItems/Resume?mediaTypes=Video" + page; break;
+    case MediaList::kNextUp: path = "/Shows/NextUp?enableResumable=false" + page; break;
+    case MediaList::kLatest: path = "/Items/Latest?parentId=" + l.id + format("&limit=%d", l.limit); break;
+    case MediaList::kSearch:
+      path = "/Items?recursive=true&includeItemTypes=Movie,Series,Episode,Video&searchTerm=" + escape(l.extra) + page;
+      break;
+    case MediaList::kSeasons: path = "/Shows/" + l.id + "/Seasons?isMissing=false"; break;
+    case MediaList::kEpisodes: path = "/Shows/" + l.id + "/Episodes?isMissing=false&fields=Overview&seasonId=" + l.extra + page; break;
+    case MediaList::kLibrary:
+      path = "/Items?parentId=" + l.id + "&sortBy=" + (l.extra == "folder" ? "" : "IsFolder,") + "SortName" + page;
+      if (l.extra == "movies") path += "&recursive=true&includeItemTypes=Movie";
+      if (l.extra == "tvshows") path += "&recursive=true&includeItemTypes=Series";
+      break;
+  }
+  path += "&userId=" + session.user_id + "&enableImageTypes=Primary,Backdrop&imageTypeLimit=1";
+  const size_t mark = path.find("?&");
+  if (mark != std::string::npos) path.erase(mark + 1, 1);
+  HttpRequest q = request(path, session.token);
+  q.max_response = 3 * 1024 * 1024;
   q.timeout_ms = 30000;  // a large library on a small server
   HttpResponse r;
   result = send(q, &r);
-  if (!result.ok()) return result;
-  parse_videos(r.body, out, total);
-  if (raw) raw->swap(r.body);
-  LOGI("library: %d of %d videos from %d", int(out->size()), *total, start);
+  if (result.ok() && !parse_items(r.body, out, total)) result.error = kApiServer;
+  if (result.ok() && raw) raw->swap(r.body);
   return result;
 }
 
-ApiResult JellyfinApi::image(const Session& session, const std::string& item, const std::string& tag, int width, int height,
-                             std::string* out) {
+ApiResult JellyfinApi::details(const Session& session, const std::string& id, MediaItem* out) {
   ApiResult result;
-  out->clear();
-  if (session.server != server_ || !plain_token(item) || !plain_token(tag)) {
+  if (session.server != server_ || !plain_token(id)) {
     result.error = kApiSession;
     return result;
   }
-  HttpRequest q = request("/Items/" + item + format("/Images/Primary?fillWidth=%d&fillHeight=%d&quality=85&format=Jpg&tag=", width, height) + tag,
+  HttpRequest q = request("/Items/" + id + "?userId=" + session.user_id, session.token);
+  q.max_response = 3 * 1024 * 1024;  // the cast of a film can be long
+  HttpResponse r;
+  result = send(q, &r);
+  if (!result.ok()) return result;
+  const Json j(r.body);
+  if (read_item(j.root(), out)) read_details(j.root(), out);
+  else result.error = kApiServer;
+  return result;
+}
+
+ApiResult JellyfinApi::image(const Session& session, const ImageRef& image, int width, int height, std::string* out) {
+  ApiResult result;
+  out->clear();
+  if (session.server != server_ || !plain_token(image.item) || !plain_token(image.tag)) {
+    result.error = kApiSession;
+    return result;
+  }
+  HttpRequest q = request("/Items/" + image.item + (image.kind == kImageBackdrop ? "/Images/Backdrop/0" : "/Images/Primary") +
+                              format("?fillWidth=%d&fillHeight=%d&quality=85&format=Jpg&tag=", width, height) + image.tag,
                           session.token);
   q.max_response = 1024 * 1024;
   q.timeout_ms = 15000;

@@ -35,6 +35,7 @@ class DrawList {
   void clear() {
     vertices_.clear();
     images_.clear();
+    no_clip();
   }
   const std::vector<Vertex>& vertices() const { return vertices_; }
 
@@ -47,6 +48,10 @@ class DrawList {
   const std::vector<Image>& images() const { return images_; }
   void image(const uint8_t* pixels, int width, int height, float x, float y, float w, float h, float alpha = 1);
 
+  // What follows is cut to this rectangle, until no_clip().
+  void clip(float x0, float y0, float x1, float y1) { clip_[0] = x0, clip_[1] = y0, clip_[2] = x1, clip_[3] = y1; }
+  void no_clip() { clip(-1e6f, -1e6f, 1e6f, 1e6f); }
+
   void rect(float x, float y, float w, float h, Color c);
   void gradient_v(float x, float y, float w, float h, Color top, Color bottom);
   void gradient_h(float x, float y, float w, float h, Color left, Color right);
@@ -58,6 +63,8 @@ class DrawList {
   float text_width(FontId font, const std::string& s) const;
   // `s`, or its beginning and three dots, in at most `room`.
   std::string fit(FontId font, const std::string& s, float room) const;
+  // Cut between words into lines of at most `room`; the last one ends with dots if text remains.
+  std::vector<std::string> wrap(FontId font, const std::string& s, float room, int max_lines) const;
   float line_height(FontId font) const { return atlas_.line_height(font); }
 
  private:
@@ -67,4 +74,5 @@ class DrawList {
   const FontAtlas& atlas_;
   std::vector<Vertex> vertices_;
   std::vector<Image> images_;
+  float clip_[4] = {-1e6f, -1e6f, 1e6f, 1e6f};
 };

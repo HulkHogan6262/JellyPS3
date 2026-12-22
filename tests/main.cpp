@@ -1,6 +1,7 @@
 #include "test.h"
 
 #include "core/storage.h"
+#include "utils/file.h"
 
 #ifdef __PPU__
 #include <sys/process.h>
@@ -18,8 +19,13 @@ int main() {
   sysModuleLoad(SYSMODULE_FS);
 #endif
   storage_create_dirs();
-  int count = 0, failed = 0;
-  for (TestCase* t = g_first; t; t = t->next, count++) {
+  // "0/2": every second test, so that two emulators share them.
+  std::string text;
+  int part = 0, parts = 1, index = 0, count = 0, failed = 0;
+  if (read_file(data_path("tmp/tests.txt"), &text, 16) && (sscanf(text.c_str(), "%d/%d", &part, &parts) != 2 || parts < 1)) return 1;
+  for (TestCase* t = g_first; t; t = t->next) {
+    if (index++ % parts != part) continue;
+    count++;
     const int before = g_failures;
     t->fn();
     printf("%s %s\n", g_failures == before ? "ok  " : "FAIL", t->name);

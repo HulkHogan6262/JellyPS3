@@ -2,6 +2,7 @@
 #include <cstring>
 
 #include "../test.h"
+#include "core/app.h"
 #include "core/online.h"
 #include "core/storage.h"
 #include "cache/image_decode.h"
@@ -11,6 +12,10 @@
 #include "player/ts_demux.h"
 #include "utils/file.h"
 #include "utils/text.h"
+#ifdef __PPU__
+#include "NotoSans_Regular_ttf.h"
+#include "NotoSans_SemiBold_ttf.h"
+#endif
 
 namespace {
 const char kUser[] = "tester", kPassword[] = "pass \"\xC3\xA9\\ word";
@@ -156,6 +161,17 @@ TEST(api_session_survives_restart) {
   }
 }
 
+// The items of the first library of this type.
+ApiResult browse(const Session& s, const std::string& type, std::vector<MediaItem>* out, int* total, int start = 0, int limit = 100) {
+  std::vector<MediaItem> views;
+  const ApiResult r = api().items(s, MediaList(MediaList::kViews), &views, total);
+  if (!r.ok()) return r;
+  for (const MediaItem& v : views)
+    if (v.type == kMediaLibrary && v.collection == type) return api().items(s, MediaList(MediaList::kLibrary, v.id, type, start, limit), out, total);
+  out->clear();
+  return r;
+}
+
 struct Units : public TsSink {
   int video = 0, audio = 0;
   TsDemuxer demuxer{this};
@@ -169,13 +185,12 @@ static bool demux(void* arg, const char* data, size_t size) {
 TEST(api_streams) {
   Session s;
   CHECK(api().sign_in(kUser, kPassword, &s).ok());
-  std::vector<VideoItem> v;
+  std::vector<MediaItem> v, one;
   int total = 0;
-  CHECK(api().list_videos(s, 0, 100, &v, &total).ok() && v.size() == 4 && total == 4);
-  if (v.size() != 4) return;
-  CHECK(v[0].name.compare(0, 7, "Convert") == 0 && v[0].year == 2001 && v[0].seconds == 20);
-  std::vector<VideoItem> one;
-  CHECK(api().list_videos(s, 1, 1, &one, &total).ok() && one.size() == 1 && one[0].id == v[1].id && total == 4);
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 3 && total == 3);
+  if (v.size() != 3) return;
+  CHECK(v[0].name.compare(0, 7, "Convert") == 0 && v[0].year == 2001 && v[0].seconds == 20 && v[0].type == kMediaMovie);
+  CHECK(browse(s, "movies", &one, &total, 1, 1).ok() && one.size() == 1 && one[0].id == v[1].id && total == 3);
   for (int i = 0; i < 2; i++) {
     Units u;
     const std::string id(32, char('a' + i));
@@ -190,32 +205,101 @@ TEST(api_streams) {
   CHECK(!api().stream(s, "../../Users", std::string(32, 'c'), demux, &u).ok());
 }
 
-TEST(api_posters) {
+TEST(api_series_details_search) {
   Session s;
   CHECK(api().sign_in(kUser, kPassword, &s).ok());
-  std::vector<VideoItem> v;
+  std::vector<MediaItem> v, seasons, e;
   int total = 0;
-  CHECK(api().list_videos(s, 0, 100, &v, &total).ok() && v.size() == 4);
-  int with = 0, episodes = 0;
-  for (const VideoItem& i : v) {
-    printf("  %s: %s\n", i.name.c_str(), i.image_tag.empty() ? "no poster" : "poster");
-    if (i.image_tag.empty()) continue;
-    with++;
-    episodes += i.image_item != i.id;
-    std::string jpeg;
-    std::vector<uint8_t> pixels;
-    CHECK(api().image(s, i.image_item, i.image_tag, 192, 288, &jpeg).ok());
-    CHECK(jpeg.size() > 500 && jpeg.size() < 100000 && decode_image(jpeg, 192, 288, &pixels));
+  CHECK(browse(s, "tvshows", &v, &total).ok() && v.size() == 1 && total == 1);
+  if (v.size() != 1) return;
+  CHECK(v[0].type == kMediaSeries && v[0].name == "Serie" && v[0].unplayed == 4 && v[0].poster.valid());
+  CHECK(api().items(s, MediaList(MediaList::kSeasons, v[0].id), &seasons, &total).ok() && seasons.size() == 2);
+  if (seasons.size() != 2) return;
+  CHECK(seasons[0].type == kMediaSeason && seasons[0].number == 1 && seasons[1].number == 2 && seasons[0].series_id == v[0].id);
+  CHECK(api().items(s, MediaList(MediaList::kEpisodes, v[0].id, seasons[0].id), &e, &total).ok() && e.size() == 3 && total == 3);
+  if (e.size() != 3) return;
+  CHECK(e[0].type == kMediaEpisode && e[0].number == 1 && e[2].number == 3 && e[0].season == 1 && e[0].series == "Serie");
+  CHECK(e[0].poster == v[0].poster && !e[0].still.valid());  // no picture of its own: the poster of the series
+  CHECK(api().items(s, MediaList(MediaList::kEpisodes, v[0].id, seasons[0].id, 1, 1), &e, &total).ok());
+  CHECK(e.size() == 1 && e[0].number == 2 && total == 3);
+  CHECK(!api().items(s, MediaList(MediaList::kEpisodes, v[0].id, "../x"), &e, &total).ok());
+  CHECK(!api().items(s, MediaList(MediaList::kLibrary, "", "movies"), &e, &total).ok());
+
+  CHECK(api().items(s, MediaList(MediaList::kSearch, "", "seri"), &e, &total).ok() && e.size() >= 1);
+  // The server ignores accents and punctuation; what matters is that they stay in the text.
+  CHECK(api().items(s, MediaList(MediaList::kSearch, "", "zz\xC3\xA9&?#%\"+/"), &e, &total).ok() && e.empty());
+  CHECK(api().items(s, MediaList(MediaList::kSearch, "", "conv&limit=9"), &e, &total).ok() && e.empty());
+  CHECK(api().items(s, MediaList(MediaList::kSearch, "", "S\xC3\x89RIE"), &e, &total).ok() && e.size() == 5);
+  CHECK(api().items(s, MediaList(MediaList::kSearch, "", "conv"), &e, &total).ok() && e.size() == 1);
+  if (e.size() != 1) return;
+  MediaItem d;
+  CHECK(api().details(s, e[0].id, &d).ok() && d.id == e[0].id && d.name == e[0].name);
+  printf("  %s, %s, %s\n", d.name.c_str(), d.video.c_str(), d.audio.c_str());
+  CHECK(d.video.find("HEVC") != std::string::npos && !d.audio.empty() && d.overview == "R\xC3\xA9sum\xC3\xA9 du film." && d.genres == "Drame");
+  CHECK(!api().details(s, "0123456789abcdef0123456789abcdef", &d).ok() && !api().details(s, "a/b", &d).ok());
+}
+
+// The pages as the interface receives them.
+TEST(api_home) {
+  close_http();
+  MediaQuery home;
+  home.kind = MediaQuery::kHome;
+  for (int run = 0; run < 2; run++) {
+    Online o;
+    CHECK(o.start(server(), kDevice));
+    settle(&o);
+    if (!run) CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
+    CHECK(o.browse(home) && !o.browse(home));
+    CHECK(settle(&o).signed_in);
+    MediaPage p;
+    if (run) {  // the last one is shown while the server answers
+      CHECK(o.take_page(&p) && p.kept && p.items.size() == 2 && p.shelves.size() >= 2);
+      CHECK(!p.shelves.empty() && !p.shelves[0].items.empty());
+    }
+    CHECK(o.take_page(&p) && !p.kept && p.result.ok() && p.query == home && p.items.size() == 2);
+    int latest = 0;
+    for (const Shelf& s : p.shelves) latest += s.kind == MediaList::kLatest && !s.library.empty();
+    CHECK(latest == 2 && !o.take_page(&p));
+    CHECK(o.browse(home));
+    o.cancel();
+    settle(&o);
+    while (o.take_page(&p)) {}
+    CHECK(p.result.ok() || p.result.http == kHttpCancelled);
+    if (run) CHECK(o.sign_out() && !settle(&o).signed_in && !file_exists(data_path("cache/metadata/home.json")));
   }
-  CHECK(with == 2 && episodes == 1);
+}
+
+TEST(api_images) {
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  std::vector<MediaItem> v, series;
+  int total = 0;
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 3 && browse(s, "tvshows", &series, &total).ok());
+  v.insert(v.end(), series.begin(), series.end());
+  int posters = 0, backdrops = 0;
   std::string jpeg;
-  CHECK(api().image(s, v[0].id, "0123", 192, 288, &jpeg).status == 404 && jpeg.empty());
+  for (const MediaItem& i : v) {
+    const ImageRef images[] = {i.poster, i.poster.as(kImageLarge), i.backdrop};
+    for (const ImageRef& image : images) {
+      if (!image.valid()) continue;
+      (image.kind == kImageBackdrop ? backdrops : posters)++;
+      const ImageLoader::Size& size = ImageLoader::kSizes[image.kind];
+      std::vector<uint8_t> pixels;
+      CHECK(api().image(s, image, size.width, size.height, &jpeg).ok());
+      CHECK(jpeg.size() > 500 && jpeg.size() < 300000 && decode_image(jpeg, size.width, size.height, true, &pixels));
+    }
+  }
+  CHECK(posters == 4 && backdrops == 1);
+  CHECK(!v.empty() && api().image(s, ImageRef(v[0].id, "0123"), 192, 288, &jpeg).status == 404 && jpeg.empty());
 }
 
 // As the application does it: network thread, reserve, decoder, clock.
 TEST(api_plays_a_film) {
   Session s;
   CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  std::vector<MediaItem> v;
+  int total = 0;
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 3);
   close_http();
   VideoDecoder* d = VideoDecoder::create();
   const bool available = d != nullptr;
@@ -225,9 +309,7 @@ TEST(api_plays_a_film) {
   CHECK(o.start(server(), kDevice));
   settle(&o);
   CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
-  CHECK(o.list_videos(0) && settle(&o).library_total == 4);
-  const std::vector<VideoItem> v = o.videos();
-  if (v.size() != 4) return;
+  if (v.size() != 3) return;
   // Stopped by the user while the server is converting.
   stream.reset();
   CHECK(o.play(v[0].id, &stream) && !o.play(v[1].id, &stream));
@@ -235,14 +317,14 @@ TEST(api_plays_a_film) {
   CHECK(stream.size() > 0);
   stream.cancel();
   o.cancel();
-  CHECK(settle(&o).library.ok());
+  CHECK(settle(&o).playback.ok());
   // Refused by the server: the reason survives the player giving up at once.
   stream.reset();
   CHECK(o.play("00000000000000000000000000000000", &stream));
   for (int i = 0; i < 500 && !stream.ended(); i++) platform::sleep_us(10000);
   o.cancel();
   CHECK(stream.size() == 0);
-  CHECK(settle(&o).library.error == kApiServer && o.state().library.status >= 400);
+  CHECK(settle(&o).playback.error == kApiServer && o.state().playback.status >= 400);
   if (!available) return;
   std::string memory(FrameQueue::kMaxFrames * FrameQueue::kFrameSize, 0);
   Player p;
@@ -259,6 +341,118 @@ TEST(api_plays_a_film) {
     CHECK(p.shown() + p.dropped() == 480 && p.dropped() < 10);
     stream.cancel();
     p.stop();
-    CHECK(settle(&o).library.ok());
+    CHECK(settle(&o).playback.ok());
   }
+}
+
+namespace {
+bool build_atlas(FontAtlas* atlas) {
+#ifdef __PPU__
+  return atlas->build(NotoSans_Regular_ttf, NotoSans_SemiBold_ttf, 1);
+#else
+  std::string r, s;
+  return read_file("assets/fonts/NotoSans-Regular.ttf", &r, 4 << 20) && read_file("assets/fonts/NotoSans-SemiBold.ttf", &s, 4 << 20) &&
+         atlas->build(reinterpret_cast<const uint8_t*>(r.data()), reinterpret_cast<const uint8_t*>(s.data()), 1);
+#endif
+}
+
+struct Driver {
+  App app;
+  DrawList list;
+  uint64_t now = 1;
+  bool inside = true;
+  size_t most = 0;
+  explicit Driver(const FontAtlas& a) : list(a) {}
+  void frame(uint32_t buttons) {
+    PadState p;
+    p.connected = true;
+    p.buttons = buttons;
+    app.update(p, now += 16000);
+    app.draw(&list);
+    most = std::max(most, list.vertices().size());
+    for (const Vertex& v : list.vertices()) inside = inside && v.x >= -300 && v.x <= kLayoutW + 300 && v.y >= -0.01f && v.y <= kLayoutH + 0.01f;
+    platform::sleep_us(2000);
+  }
+  void press(uint32_t button) {
+    frame(button);
+    frame(0);
+  }
+  // Until the screen on top has its content.
+  bool arrive(MediaQuery::Kind kind, int depth) {
+    for (int i = 0; i < 3000; i++) {
+      frame(0);
+      const Browser& b = app.browser();
+      if (b.kind() == kind && b.depth() == depth && b.ready() && app.online().state().activity == kActNone) return true;
+    }
+    return false;
+  }
+};
+}  // namespace
+
+// The interface itself, from the first launch to the page of an episode.
+TEST(api_interface) {
+  close_http();
+  FontAtlas atlas;
+  CHECK(build_atlas(&atlas));
+  std::vector<uint8_t> images(ImageLoader::memory_size());
+  Driver d(atlas);
+  App& app = d.app;
+  DisplayInfo display;
+  display.text_input = true;
+  display.image_memory = images.data();
+  app.start(display);
+  for (int i = 0; i < 1000 && app.online().state().activity != kActNone; i++) d.frame(0);
+  CHECK(app.set_server(server()));
+  d.press(kCross);
+  CHECK(app.in_settings() && app.tab() == App::kTabAccount);
+  CHECK(app.online().sign_in(kUser, kPassword));
+  CHECK(d.arrive(MediaQuery::kHome, 1) && !app.in_settings());  // home by itself, once signed in
+
+  d.press(kCross);  // Films
+  CHECK(d.arrive(MediaQuery::kList, 2));
+  d.press(kCross);
+  CHECK(d.arrive(MediaQuery::kDetails, 3));
+  d.press(kCircle);
+  d.press(kCircle);
+  CHECK(app.browser().depth() == 1);
+  d.press(kRight);
+  d.press(kCross);  // Series
+  CHECK(d.arrive(MediaQuery::kList, 2));
+  d.press(kCross);
+  CHECK(d.arrive(MediaQuery::kSeries, 3));
+  d.press(kR1);  // second season
+  d.press(kL1);
+  for (int i = 0; i < 100; i++) d.frame(0);
+  d.press(kDown);
+  d.press(kSquare);
+  CHECK(d.arrive(MediaQuery::kDetails, 4));
+  d.press(kCircle);
+  TextRequest q;
+  for (int i = 0; i < 3; i++) d.press(kCircle);
+  d.press(kTriangle);
+  CHECK(app.take_text_request(&q) && q.kind == TextRequest::kSearch);
+  app.text_entered(true, "serie ");
+  CHECK(d.arrive(MediaQuery::kList, 2));
+  d.press(kCross);
+  d.press(kCircle);  // leaving at once what is still loading
+  CHECK(d.arrive(MediaQuery::kList, 2));
+  d.press(kStart);
+  CHECK(app.in_settings());
+  d.press(kStart);
+  d.press(kCircle);
+  // Every direction and button at random never leads outside the lists.
+  uint32_t seed = 7;
+  for (int i = 0; i < 1500; i++) {
+    seed = seed * 1103515245 + 12345;
+    static const uint32_t kKeys[] = {kUp, kDown, kLeft, kRight, kCross, kCircle, kSquare, kL1, kR1, kL2, kR2, kDown, kRight, kCross};
+    d.press(kKeys[(seed >> 16) % 14]);
+  }
+  CHECK(!app.in_settings() && d.inside && d.most < DrawList::kMaxQuads * 4);
+  printf("  %u quads at most\n", unsigned(d.most / 4));
+  for (int i = 0; i < 1000 && app.online().state().activity != kActNone; i++) d.frame(0);
+  CHECK(app.online().sign_out());
+  for (int i = 0; i < 1000 && app.online().state().activity != kActNone; i++) d.frame(0);
+  d.frame(0);
+  CHECK(app.browser().depth() == 1);
+  app.stop();
 }

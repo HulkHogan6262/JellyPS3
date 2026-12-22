@@ -10,8 +10,9 @@
 
 namespace {
 const char kSessionFile[] = "config/session.cfg";
-// Last list of films, to show it at once. The first line tells whose it is.
-const char kLibraryFile[] = "cache/metadata/library.json";
+// Last home page, to show it at once. The first line tells whose it is.
+const char kHomeFile[] = "cache/metadata/home.json";
+const size_t kMaxHome = 8 * 1024 * 1024;
 const uint32_t kPollMs = 2000;
 const int kMaxPollErrors = 5;
 }  // namespace
@@ -78,8 +79,8 @@ bool Online::begin(Activity what) {
     if (state_.activity != kActNone || state_.server.empty() || stopping_) return false;
     state_.activity = what;
     image_cancel_ = true;
-    if (what == kActLibrary || what == kActPlay) state_.library = ApiResult();
-    else if (what != kActCheck) state_.account = ApiResult();
+    if (what == kActPlay) state_.playback = ApiResult();
+    else if (what != kActCheck && what != kActBrowse) state_.account = ApiResult();
     state_.code.clear();
   }
   cancel_ = false;
@@ -96,18 +97,27 @@ bool Online::quick_connect() { return begin(kActQuickConnect); }
 bool Online::sign_out() { return begin(kActSignOut); }
 bool Online::measure() { return begin(kActMeasure); }
 
-bool Online::list_videos(int start) {
+bool Online::browse(const MediaQuery& query) {
   {
     platform::Lock lock(mutex_);
     if (state_.activity != kActNone || !session_.valid()) return false;
-    start_ = start;
+    query_ = query;
   }
-  return begin(kActLibrary);
+  return begin(kActBrowse);
 }
 
-std::vector<VideoItem> Online::videos() {
+bool Online::take_page(MediaPage* out) {
   platform::Lock lock(mutex_);
-  return videos_;
+  if (pages_.empty()) return false;
+  std::swap(*out, pages_.front());
+  pages_.erase(pages_.begin());
+  return true;
+}
+
+void Online::give(MediaPage* page) {
+  platform::Lock lock(mutex_);
+  pages_.push_back(MediaPage());
+  std::swap(pages_.back(), *page);
 }
 
 bool Online::play(const std::string& item, ByteQueue* out) {
@@ -147,12 +157,10 @@ bool Online::set_server(const std::string& url) {
   session_ = Session();
   const int ca = state_.ca_count;
   const bool extra = state_.extra_ca;
-  const int version = state_.library_version + 1;
-  videos_.clear();
+  pages_.clear();
   state_ = OnlineState();
   state_.ca_count = ca;
   state_.extra_ca = extra;
-  state_.library_version = version;
   state_.server = url;
   // Should this fail, the file is still ignored: it names another server.
   if (had_session && !queue_.push(job_forget, this)) LOGW("the old session file was not deleted");
@@ -165,7 +173,7 @@ void Online::forget_session() {
   const std::string path = data_path(kSessionFile);
   remove((path + ".new").c_str());  // first, or it would be taken for an unfinished write
   remove(path.c_str());
-  remove(data_path(kLibraryFile).c_str());
+  remove(data_path(kHomeFile).c_str());
 }
 
 void Online::adopt(const Session& s) {
@@ -184,8 +192,8 @@ void Online::adopt(const Session& s) {
 
 void Online::finish(const ApiResult& r) {
   platform::Lock lock(mutex_);
-  if (state_.activity == kActLibrary || state_.activity == kActPlay) state_.library = r;
-  else if (state_.activity != kActCheck) state_.account = r;
+  if (state_.activity == kActPlay) state_.playback = r;
+  else if (state_.activity != kActCheck && state_.activity != kActBrowse) state_.account = r;
   state_.code.clear();
   state_.activity = kActNone;
 }
@@ -211,6 +219,12 @@ void Online::job_run(void* self) {
       o->state_.check = r;
     }
     if (what == kActPlay) o->stream_->end();
+    if (what == kActBrowse) {
+      MediaPage page;
+      page.query = o->query_;
+      page.result = r;
+      o->give(&page);
+    }
     if (what == kActSignIn) {
       platform::Lock lock(o->mutex_);
       wipe(&o->password_);
@@ -225,7 +239,7 @@ void Online::job_run(void* self) {
     case kActSignIn: o->run_sign_in(&api); break;
     case kActQuickConnect: o->run_quick_connect(&api); break;
     case kActMeasure: o->run_measure(&api); break;
-    case kActLibrary: o->run_library(&api); break;
+    case kActBrowse: o->run_browse(&api); break;
     case kActPlay: o->run_play(&api); break;
     case kActSignOut: {
       // The console forgets the token even when the server cannot be told.
@@ -237,9 +251,7 @@ void Online::job_run(void* self) {
         o->session_ = Session();
         o->state_.signed_in = o->state_.verified = o->state_.measured = false;
         o->state_.user_name.clear();
-        o->videos_.clear();
-        o->state_.library_version++;
-        o->state_.library_total = o->state_.library_start = 0;
+        o->pages_.clear();
       }
       o->finish(ApiResult());
       break;
@@ -345,45 +357,117 @@ void Online::run_measure(JellyfinApi* api) {
   finish(r);
 }
 
-void Online::run_library(JellyfinApi* api) {
+void Online::run_browse(JellyfinApi* api) {
   Session s;
-  int start, total;
+  MediaPage page;
   {
     platform::Lock lock(mutex_);
     s = session_;
-    start = start_;
+    page.query = query_;
   }
-  std::vector<VideoItem> found;
+  switch (page.query.kind) {
+    case MediaQuery::kHome:
+      run_home(api, s);
+      return;
+    case MediaQuery::kList: page.result = api->items(s, page.query.list, &page.items, &page.total); break;
+    case MediaQuery::kDetails: page.result = api->details(s, page.query.id, &page.item); break;
+    case MediaQuery::kSeries:
+      page.result = api->details(s, page.query.id, &page.item);
+      if (page.result.ok()) page.result = api->items(s, MediaList(MediaList::kSeasons, page.query.id), &page.items, &page.total);
+      break;
+    default: break;
+  }
+  const ApiResult r = page.result;
+  give(&page);
+  finish(r);
+}
+
+namespace {
+struct HomePart {
+  MediaList::Kind kind;
+  std::string library, body;
+};
+
+void build_home(const std::vector<HomePart>& parts, MediaPage* page) {
+  for (const HomePart& p : parts) {
+    Shelf shelf = {p.kind, p.library, {}};
+    int total;
+    if (!JellyfinApi::parse_items(p.body, &shelf.items, &total)) continue;
+    if (p.kind == MediaList::kViews) page->items.swap(shelf.items);
+    else if (!shelf.items.empty()) page->shelves.push_back(shelf);
+  }
+}
+
+// Each part: its kind, the length of its body and of its name on a line, then both.
+std::string pack_home(const std::string& owner, const std::vector<HomePart>& parts) {
+  std::string out = owner;
+  for (const HomePart& p : parts)
+    out += format("%d %u %u\n", int(p.kind), unsigned(p.library.size()), unsigned(p.body.size())) + p.library + p.body;
+  return out;
+}
+
+std::vector<HomePart> unpack_home(const std::string& owner, const std::string& text) {
+  std::vector<HomePart> parts;
+  if (text.compare(0, owner.size(), owner) != 0) return parts;
+  for (size_t at = owner.size(); at < text.size();) {
+    int kind;
+    unsigned name, body;
+    const size_t end = text.find('\n', at);
+    if (end == std::string::npos || sscanf(text.c_str() + at, "%d %u %u", &kind, &name, &body) != 3) break;
+    at = end + 1;
+    if (kind < 0 || kind > MediaList::kLatest || name > text.size() - at || body > text.size() - at - name) break;
+    HomePart p = {MediaList::Kind(kind), text.substr(at, name), text.substr(at + name, body)};
+    parts.push_back(p);
+    at += name + body;
+  }
+  return parts;
+}
+}  // namespace
+
+void Online::run_home(JellyfinApi* api, const Session& s) {
   const std::string owner = s.server + " " + s.user_id + "\n";
-  bool nothing;
-  {
-    platform::Lock lock(mutex_);
-    nothing = videos_.empty();
+  std::string old;
+  if (read_file(data_path(kHomeFile), &old, kMaxHome)) {
+    MediaPage page;
+    page.query.kind = MediaQuery::kHome;
+    page.kept = true;
+    build_home(unpack_home(owner, old), &page);
+    if (!page.items.empty()) give(&page);
   }
-  std::string text;
-  if (start == 0 && nothing && read_file(data_path(kLibraryFile), &text, 3 * 1024 * 1024) &&
-      text.compare(0, owner.size(), owner) == 0) {
-    JellyfinApi::parse_videos(text.substr(owner.size()), &found, &total);
-    platform::Lock lock(mutex_);
-    videos_ = found;
-    state_.library_version++;
-    state_.library_total = total;
-    state_.library_start = 0;
+
+  const int kShelf = 20, kMaxLatest = 8;
+  MediaPage page;
+  page.query.kind = MediaQuery::kHome;
+  std::vector<HomePart> parts;
+  std::vector<MediaItem> views, found;
+  int total;
+  const auto add = [&](const MediaList& list, const std::string& name, std::vector<MediaItem>* out) {
+    HomePart p = {list.kind, name, ""};
+    const ApiResult r = api->items(s, list, out, &total, &p.body);
+    if (r.ok()) parts.push_back(p);
+    return r;
+  };
+  page.result = add(MediaList(MediaList::kViews), "", &views);
+  // A shelf that fails is left out, unless the connection itself is gone.
+  const auto shelf = [&](const MediaList& list, const std::string& name) {
+    if (!page.result.ok()) return;
+    const ApiResult r = add(list, name, &found);
+    if (r.error == kApiHttp || r.error == kApiSession) page.result = r;
+  };
+  shelf(MediaList(MediaList::kResume, "", "", 0, kShelf), "");
+  shelf(MediaList(MediaList::kNextUp, "", "", 0, kShelf), "");
+  int latest = 0;
+  for (const MediaItem& v : views)
+    if ((v.collection == "movies" || v.collection == "tvshows" || v.collection.empty()) && latest++ < kMaxLatest)
+      shelf(MediaList(MediaList::kLatest, v.id, "", 0, kShelf), v.name);
+  if (page.result.ok()) {
+    const std::string text = pack_home(owner, parts);
+    if (text != old && text.size() < kMaxHome && !write_file_atomic(data_path(kHomeFile), text)) LOGW("the home page was not saved");
+    build_home(parts, &page);
+    LOGI("home: %d libraries, %d shelves", int(page.items.size()), int(page.shelves.size()));
   }
-  const ApiResult r = api->list_videos(s, start, kPage, &found, &total, &text);
-  if (r.ok()) {
-    bool changed;
-    {
-      platform::Lock lock(mutex_);
-      changed = !(videos_ == found);
-    }
-    if (start == 0 && changed && !write_file_atomic(data_path(kLibraryFile), owner + text)) LOGW("the list of films was not saved");
-    platform::Lock lock(mutex_);
-    videos_.swap(found);
-    if (changed) state_.library_version++;
-    state_.library_total = total;
-    state_.library_start = start;
-  }
+  const ApiResult r = page.result;
+  give(&page);
   finish(r);
 }
 
@@ -442,7 +526,7 @@ void Online::job_image(void* self) {
   j.result = kImageBusy;
   if (o->client_ && !o->image_cancel_) {
     JellyfinApi api(o->client_, j.session.server, o->device_id_, &o->image_cancel_);
-    const ApiResult r = api.image(j.session, j.image.item, j.image.tag, j.width, j.height, &j.data);
+    const ApiResult r = api.image(j.session, j.image, j.width, j.height, &j.data);
     if (r.ok()) j.result = kImageOk;
     else if (r.status == 404) j.result = kImageNone;
     else if (!o->image_cancel_) j.result = kImageError;

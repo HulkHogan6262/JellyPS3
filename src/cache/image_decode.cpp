@@ -19,7 +19,7 @@
 #include <stb_image.h>
 #pragma GCC diagnostic pop
 
-bool decode_image(const std::string& jpeg, int width, int height, std::vector<uint8_t>* out) {
+bool decode_image(const std::string& jpeg, int width, int height, bool round, std::vector<uint8_t>* out) {
   const uint8_t* data = reinterpret_cast<const uint8_t*>(jpeg.data());
   int w = 0, h = 0, channels = 0;
   if (!stbi_info_from_memory(data, int(jpeg.size()), &w, &h, &channels) || w < 1 || h < 1 || w > 2048 || h > 2048) return false;
@@ -28,7 +28,7 @@ bool decode_image(const std::string& jpeg, int width, int height, std::vector<ui
   out->resize(size_t(width) * height * 4);
   const float scale = std::min(float(w) / width, float(h) / height);
   const float left = (w - width * scale) / 2, top = (h - height * scale) / 2;
-  const float radius = width / 20.0f;
+  const float radius = round ? std::min(width, height) / 20.0f : 0;
   for (int y = 0; y < height; y++) {
     const float sy = std::max(0.0f, top + (y + 0.5f) * scale - 0.5f);
     const int y0 = std::min(int(sy), h - 1), y1 = std::min(y0 + 1, h - 1), fy = int((sy - y0) * 256);

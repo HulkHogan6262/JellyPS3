@@ -90,6 +90,15 @@ TEST(app_navigation_and_layout) {
   CHECK(app.storage_done());
   DrawList list(atlas);
   uint64_t t = 1;
+  CHECK(!app.in_settings());
+  const bool known = !app.online().state().server.empty();  // left by an earlier run
+  app.update(pad(kStart), t += 1000);  // not signed in: straight to what is missing
+  app.update(pad(0), t += 1000);
+  CHECK(app.in_settings() && app.tab() == (known ? App::kTabAccount : App::kTabNetwork));
+  app.update(pad(kCircle), t += 1000);
+  app.update(pad(0), t += 1000);
+  CHECK(!app.in_settings());
+  app.show(App::kTabSystem);
   for (int l = 0; l < kLanguageCount; l++) {
     app.set_language(Language(l));
     for (int i = 0; i < App::kTabCount; i++) {
@@ -120,6 +129,7 @@ TEST(app_settings_survive_restart) {
     app.start(DisplayInfo());
     first = app.launches();
     const Language before = app.language();
+    app.show(App::kTabSystem);
     app.update(pad(kTriangle), 1000);
     CHECK(app.language() != before);
     app.set_language(kFrench);
@@ -163,4 +173,31 @@ TEST(app_server_address) {
   App app;
   app.start(DisplayInfo());
   CHECK(app.online().state().server == "https://127.0.0.1:1/jelly");
+}
+
+TEST(draw_list_clip_and_wrap) {
+  FontAtlas atlas;
+  CHECK(build_atlas(&atlas, 1));
+  DrawList l(atlas);
+  const uint8_t pixel[4] = {0};
+  l.clip(100, 100, 200, 200);
+  l.image(pixel, 1, 1, 50, 150, 100, 100);
+  l.image(pixel, 1, 1, 300, 150, 100, 100);  // entirely out
+  CHECK(l.images().size() == 1 && l.vertices().size() == 4);
+  const Vertex &a = l.vertices()[0], &b = l.vertices()[2];
+  CHECK(a.x == 100 && a.y == 150 && a.u == 0.5f && a.v == 0 && b.x == 150 && b.y == 200 && b.u == 1 && b.v == 0.5f);
+  l.no_clip();
+  l.gradient_v(0, 0, 10, 10, rgb(0), rgb(0xFFFFFF));
+  l.clip(0, 5, 10, 10);
+  l.gradient_v(0, 0, 10, 10, rgb(0), rgb(0xFFFFFF));
+  CHECK(l.vertices()[8].y == 5 && fabsf(l.vertices()[8].color.r - 0.5f) < 1e-4f && l.vertices()[10].color.r == 1);
+  l.clear();
+  l.rect(0, 0, 10, 10, rgb(0));
+  CHECK(l.vertices()[0].y == 0);  // clear() removes the clip
+
+  const std::string text = "One  two\r\nthree four five six seven eight nine ten";
+  const std::vector<std::string> lines = l.wrap(kFontSmall, text, 120, 3);
+  CHECK(lines.size() == 3 && lines[0].compare(0, 7, "One two") == 0 && lines[2].substr(lines[2].size() - 3) == "...");
+  for (const std::string& s : lines) CHECK(l.text_width(kFontSmall, s) <= 120);
+  CHECK(l.wrap(kFontSmall, "", 120, 3).empty() && l.wrap(kFontSmall, "Incomprehensibilities", 60, 3).size() == 1);
 }

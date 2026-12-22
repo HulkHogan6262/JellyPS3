@@ -1,10 +1,30 @@
 #include "renderer/draw_list.h"
 
+#include <algorithm>
+
 #include "utils/text.h"
+
+namespace {
+Color mix(const Color& a, const Color& b, float k) {
+  const Color c = {a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k, a.a + (b.a - a.a) * k};
+  return c;
+}
+}  // namespace
 
 void DrawList::quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
                     const Color c[4]) {
   if (vertices_.size() >= kMaxQuads * 4) return;
+  if (x0 < clip_[0] || y0 < clip_[1] || x1 > clip_[2] || y1 > clip_[3]) {
+    const float cx0 = std::max(x0, clip_[0]), cy0 = std::max(y0, clip_[1]), cx1 = std::min(x1, clip_[2]), cy1 = std::min(y1, clip_[3]);
+    if (cx0 >= cx1 || cy0 >= cy1) return;
+    const float kx0 = (cx0 - x0) / (x1 - x0), kx1 = (cx1 - x0) / (x1 - x0), ky0 = (cy0 - y0) / (y1 - y0), ky1 = (cy1 - y0) / (y1 - y0);
+    const auto color = [&](float kx, float ky) { return mix(mix(c[0], c[1], kx), mix(c[3], c[2], kx), ky); };
+    const float du = u1 - u0, dv = v1 - v0;
+    const Vertex cut[4] = {{cx0, cy0, u0 + du * kx0, v0 + dv * ky0, color(kx0, ky0)}, {cx1, cy0, u0 + du * kx1, v0 + dv * ky0, color(kx1, ky0)},
+                           {cx1, cy1, u0 + du * kx1, v0 + dv * ky1, color(kx1, ky1)}, {cx0, cy1, u0 + du * kx0, v0 + dv * ky1, color(kx0, ky1)}};
+    vertices_.insert(vertices_.end(), cut, cut + 4);
+    return;
+  }
   const Vertex v[4] = {{x0, y0, u0, v0, c[0]}, {x1, y0, u1, v0, c[1]},
                        {x1, y1, u1, v1, c[2]}, {x0, y1, u0, v1, c[3]}};
   vertices_.insert(vertices_.end(), v, v + 4);
@@ -18,9 +38,9 @@ void DrawList::quad(float x0, float y0, float x1, float y1, float u0, float v0, 
 void DrawList::image(const uint8_t* pixels, int width, int height, float x, float y, float w, float h, float alpha) {
   if (vertices_.size() >= kMaxQuads * 4) return;
   const Image i = {vertices_.size(), pixels, width, height};
-  images_.push_back(i);
   const Color c = {1, 1, 1, alpha};
   quad(x, y, x + w, y + h, 0, 0, 1, 1, c);
+  if (vertices_.size() > i.vertex) images_.push_back(i);  // else it was cut entirely
 }
 
 void DrawList::rect(float x, float y, float w, float h, Color c) { gradient_v(x, y, w, h, c, c); }
@@ -72,6 +92,37 @@ std::string DrawList::fit(FontId font, const std::string& s, float room) const {
     if (!out.empty()) out.erase(out.size() - 1);
   }
   return out + "...";
+}
+
+std::vector<std::string> DrawList::wrap(FontId font, const std::string& s, float room, int max_lines) const {
+  std::vector<std::string> lines;
+  std::string line;
+  const float space = text_width(font, " ");
+  float width = 0;
+  for (size_t at = 0; at < s.size();) {
+    size_t end = s.find_first_of(" \r\n\t", at);
+    if (end == std::string::npos) end = s.size();
+    if (end == at) {
+      at++;
+      continue;
+    }
+    const std::string word = s.substr(at, end - at);
+    const float w = text_width(font, word);
+    if (!line.empty() && width + space + w > room) {
+      if (int(lines.size()) + 1 == max_lines) {
+        lines.push_back(fit(font, line + " " + word, room));
+        return lines;
+      }
+      lines.push_back(line);
+      line.clear();
+    }
+    width = line.empty() ? w : width + space + w;
+    line += (line.empty() ? "" : " ") + word;
+    at = end;
+  }
+  if (!line.empty()) lines.push_back(line);
+  for (std::string& l : lines) l = fit(font, l, room);  // a word longer than the line
+  return lines;
 }
 
 float DrawList::text(FontId font, float x, float y, const std::string& s, Color c, Align align) {

@@ -5,7 +5,6 @@
   X(TabSystem, "System", "Système")                                                            \
   X(TabNetwork, "Network", "Réseau")                                                          \
   X(TabAccount, "Account", "Compte")                                                           \
-  X(TabLibrary, "Films", "Films")                                                              \
   X(TabStorage, "Storage", "Stockage")                                                         \
   X(TabVideo, "Video", "Vidéo")                                                                \
   X(TabPad, "Controller", "Manette")                                                           \
@@ -34,7 +33,7 @@
   X(HintClear, "Clear the cache", "Vider le cache")                                            \
   X(HintSize, "Cache size", "Taille")                                                          \
   X(BtnArrows, "Left / Right", "Gauche / Droite")                                              \
-  X(HintTabs, "Change tab", "Changer d'onglet")                                                \
+  X(HintTabs, "Tab", "Onglet")                                                \
   X(HintLanguage, "Language", "Langue")                                                        \
   X(HintRetest, "Run the check again", "Relancer la vérification")                             \
   X(HintCheck, "Check the server", "Vérifier le serveur")                                      \
@@ -89,11 +88,8 @@
   X(PlayGaps, "sound gaps", "coupures du son")                                                 \
   X(PlaySilent, "no sound", "pas de son")                                                      \
   X(PlayDropped, "dropped", "perdues")                                                         \
-  X(LibNeedAccount, "First sign in, in the Account tab.", "Connectez-vous d'abord dans l'onglet Compte.") \
-  X(LibEmpty, "No film or episode found.", "Aucun film ni épisode trouvé.")                    \
   X(HintPlay, "Play", "Lire")                                                                  \
   X(HintRefresh, "Refresh", "Actualiser")                                                      \
-  X(HintPage, "Page", "Page")                                                                  \
   X(PlayWait, "Loading...", "Chargement...")                                                   \
   X(PlayWaits, "waits", "attentes")                                                            \
   X(Keyboard, "Keyboard", "Clavier")                                                           \
@@ -131,6 +127,30 @@
   X(AccAes256, "Decryption AES-256-GCM", "Déchiffrement AES-256-GCM")                          \
   X(AccChacha, "Decryption ChaCha20-Poly1305", "Déchiffrement ChaCha20-Poly1305")              \
   X(BtnCross, "Cross", "Croix")                                                                \
+  X(ShelfLibraries, "Libraries", "Bibliothèques") \
+  X(ShelfResume, "Continue watching", "Reprendre") \
+  X(ShelfNextUp, "Next up", "À suivre") \
+  X(ShelfLatest, "Recently added", "Ajouts récents") \
+  X(ToWatch, "to watch", "à voir") \
+  X(Watched, "Watched", "Vu") \
+  X(Nothing, "Nothing here yet.", "Rien ici pour l'instant.") \
+  X(NoResult, "No result.", "Aucun résultat.") \
+  X(Unsupported, "This kind of content cannot be opened yet", "Ce type de contenu ne peut pas encore être ouvert") \
+  X(SearchFor, "Search:", "Recherche :") \
+  X(SearchTitle, "Search a film, a series, an episode", "Rechercher un film, une série, un épisode") \
+  X(PlayFromStart, "Play from the start", "Lire depuis le début") \
+  X(WelcomeServer, "First, the address of your Jellyfin server.", "Pour commencer, l'adresse de votre serveur Jellyfin.") \
+  X(WelcomeAccount, "Sign in to see your films and series.", "Connectez-vous pour voir vos films et vos séries.") \
+  X(HintContinue, "Continue", "Continuer") \
+  X(HintOpen, "Open", "Ouvrir") \
+  X(HintBack, "Back", "Retour") \
+  X(HintHome, "Home", "Accueil") \
+  X(HintSearch, "Search", "Rechercher") \
+  X(HintSettings, "Settings", "Réglages") \
+  X(HintDetails, "Details", "Fiche") \
+  X(HintSeason, "Season", "Saison") \
+  X(HintRetry, "Try again", "Réessayer") \
+  X(HintPage, "Page", "Page") \
   X(BtnTriangle, "Triangle", "Triangle")
 
 enum StringId {

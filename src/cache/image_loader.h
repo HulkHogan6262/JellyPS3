@@ -8,13 +8,8 @@
 #include <vector>
 
 #include "cache/disk_cache.h"
+#include "jellyfin/media.h"
 #include "platform/platform.h"
-
-struct ImageRef {
-  std::string item, tag;  // the tag changes with the image: a cached file never gets old
-  bool valid() const { return !item.empty() && !tag.empty(); }
-  bool operator==(const ImageRef& o) const { return item == o.item && tag == o.tag; }
-};
 
 enum ImageResult { kImageOk, kImageNone, kImageBusy, kImageError };
 
@@ -27,12 +22,18 @@ class ImageSource {
 
 class ImageLoader {
  public:
-  static const int kWidth = 192, kHeight = 288;
-  static const size_t kBytes = kWidth * kHeight * 4;
+  // Lines are multiples of 64 bytes and images of 128: what the RSX wants.
+  struct Size {
+    int width, height, count;  // how many stay in memory
+    size_t bytes() const { return size_t(width) * height * 4; }
+  };
+  static const Size kSizes[kImageKinds];
+  static size_t memory_size();
 
   ~ImageLoader() { stop(); }
-  // `memory` is where the display reads the images. `cache` is opened here, on the thread.
-  bool start(void* memory, size_t size, DiskCache* cache, const std::string& dir, const std::string& index,
+  // `memory` is where the display reads the images: memory_size() bytes, or null for no image.
+  // `cache` is opened here, on the thread.
+  bool start(void* memory, DiskCache* cache, const std::string& dir, const std::string& index,
              uint64_t limit, ImageSource* source);
   void cancel() { stopping_ = true; }  // before stopping the source
   void stop();
@@ -51,7 +52,8 @@ class ImageLoader {
  private:
   enum State { kFree, kLoading, kReady };
   struct Slot {
-    ImageRef image;
+    ImageRef image;  // its kind never changes
+    size_t offset = 0;
     State state = kFree;
     uint32_t used = 0;  // frame
   };

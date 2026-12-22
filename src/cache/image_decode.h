@@ -5,5 +5,5 @@
 #include <string>
 #include <vector>
 
-// Fills width x height, cutting what sticks out, with slightly rounded corners.
-bool decode_image(const std::string& jpeg, int width, int height, std::vector<uint8_t>* out);
+// Fills width x height, cutting what sticks out; `round`: with slightly rounded corners.
+bool decode_image(const std::string& jpeg, int width, int height, bool round, std::vector<uint8_t>* out);

@@ -9,7 +9,7 @@ Native Jellyfin client for PS3 (CFW/HEN), C++14 with PSL1GHT. Status and limits:
 - `make test` (PC, sanitizers), `make test-ps3` and `make test-tls-ps3` (RPCS3, about 10 s each).
 - `make test-net` and `make test-net-ps3`: HTTP/TLS client against local servers. Run both after any
   change in `src/network`, `src/tls` or `third_party`.
-- UI change: `build/desktop/jellyps3 --screenshot x.ppm --tab N --lang fr`, then compare with a
+- UI change: `build/desktop/jellyps3 --screenshot x.ppm --tab N --lang fr` (`--press KEYS` to move), then compare with a
   screenshot from RPCS3 (`docs/BUILDING.md`).
 
 Run `make test` and `make test-ps3` before committing. The version lives in `Makefile`.
@@ -36,6 +36,7 @@ Run `make test` and `make test-ps3` before committing. The version lives in `Mak
 - `rename` may not overwrite: use `write_file_atomic` / `recover_file`.
 - PSL1GHT declares some `void` system calls as `s32` (`gcmGetConfiguration`): check before
   testing a result.
+- `config.yml` of RPCS3: `Renderer: Null` without quotes is ignored, and the tests are then heard.
 - RPCS3 opens the system keyboard with any settings; a console may refuse them: see `osk.cpp`.
 - `ioPadGetData` returns `len == 0` when nothing changed; keep the previous state.
 - Keep the render target `A8R8G8B8` (see `rsx_renderer.cpp`).

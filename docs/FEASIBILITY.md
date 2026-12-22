@@ -159,10 +159,23 @@ Version 0.7.1, done on the HEN console:
 20. The same films as in 17 to 19: sound without cuts or saturation, and no picture dropped by the
     decoding of 5.1.
 
-Version 0.8.0, not done yet:
+Version 0.8.0, no details reported (21 and 22 now apply to the home page and the libraries):
 
 21. Films tab: posters appear, accents and long titles are right; moving with the four directions
     stays fluid. Note roughly how long a full screen of posters takes the first time.
 22. Quit, start again: list and posters appear at once.
 23. Storage tab: the size of the cache; left and right change its limit; Square empties it.
 24. Start a film while posters are still arriving: no delay, no cut.
+
+Version 0.9.0, not done yet:
+
+25. Home page: libraries, "Continue watching", recent additions. Moving is fluid; note anything slow.
+    After a restart it shows at once.
+26. A library: hold Down, then L2/R2 across it; posters follow. Note how long the first screen takes.
+27. A series: seasons with left and right, episodes with their pictures; Cross plays, Square opens the page.
+28. The page of a film: summary, background picture. Cross plays, Circle comes back to the same page.
+29. Triangle: the keyboard opens; search a title with an accent.
+30. START opens the settings; Circle comes back.
+31. On a 1080p television: texts and posters are sharp, nothing touches the edges.
+32. During a film: no thin horizontal streaks around what moves. One was seen in RPCS3, in about one
+    capture out of ten; stale pages of its texture cache are the likely cause, the player being unchanged.

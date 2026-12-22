@@ -119,18 +119,18 @@ TEST(disk_cache_drops_the_oldest) {
 
 TEST(image_decoding) {
   std::vector<uint8_t> p;
-  CHECK(decode_image(jpeg(), 12, 18, &p) && p.size() == 12 * 18 * 4);  // cut to its middle
+  CHECK(decode_image(jpeg(), 12, 18, true, &p) && p.size() == 12 * 18 * 4);  // cut to its middle
   const uint8_t *left = &p[(9 * 12 + 1) * 4], *right = &p[(9 * 12 + 10) * 4];
   CHECK(left[0] == 255 && left[1] > 200 && left[2] < 60 && left[3] < 60);
   CHECK(right[0] == 255 && right[1] < 60 && right[2] < 60 && right[3] > 200);
-  CHECK(decode_image(jpeg(), 192, 288, &p) && p[0] == 0 && p[96 * 4] == 255);  // round corner
-  CHECK(!decode_image("", 12, 18, &p) && !decode_image("hello", 12, 18, &p));
-  for (size_t n = 0; n < sizeof kJpeg; n += 7) decode_image(jpeg().substr(0, n), 12, 18, &p);  // no crash
+  CHECK(decode_image(jpeg(), 192, 288, true, &p) && p[0] == 0 && p[96 * 4] == 255);  // round corner
+  CHECK(!decode_image("", 12, 18, true, &p) && !decode_image("hello", 12, 18, true, &p));
+  for (size_t n = 0; n < sizeof kJpeg; n += 7) decode_image(jpeg().substr(0, n), 12, 18, true, &p);  // no crash
   std::string damaged = jpeg();
   for (size_t i = 2; i < damaged.size(); i++) {
     const char old = damaged[i];
     damaged[i] = char(old ^ 0x55);
-    decode_image(damaged, 12, 18, &p);
+    decode_image(damaged, 12, 18, true, &p);
     damaged[i] = old;
   }
 }
@@ -138,12 +138,12 @@ TEST(image_decoding) {
 TEST(image_loader) {
   DiskCache cache;
   prepare(&cache, 1 << 20);
-  std::vector<uint8_t> memory(ImageLoader::kBytes * 3);
+  std::vector<uint8_t> memory(ImageLoader::memory_size());
   FakeServer server;
   const ImageRef a = {"a", "1"}, none = {"none", "1"}, broken = {"broken", "1"};
   {
     ImageLoader l;
-    CHECK(l.start(memory.data(), memory.size(), &cache, dir(), index(), 1 << 20, &server));
+    CHECK(l.start(memory.data(), &cache, dir(), index(), 1 << 20, &server));
     server.busy = 1;  // asked again a little later
     const uint8_t* p = wait_for(&l, a);
     CHECK(p && p[(144 * 192 + 20) * 4 + 1] > 200);
@@ -152,24 +152,25 @@ TEST(image_loader) {
     CHECK(server.calls == 3);  // not insisted
     CHECK(l.get({"", ""}) == nullptr);
     // More images than room, one after the other, then more at once than room.
-    for (int i = 0; i < 8; i++) CHECK(wait_for(&l, {format("n%d", i), "1"}));
+    for (int i = 0; i < 5; i++) CHECK(wait_for(&l, {format("n%d", i), "1", kImageLarge}));
     int most = 0;
     for (int k = 0; k < 100; k++) {
       l.begin_frame();
       int ready = 0;
-      for (int i = 0; i < 6; i++) ready += l.get({format("n%d", i), "1"}) != nullptr;
+      for (int i = 0; i < 6; i++) ready += l.get({format("n%d", i), "1", kImageLarge}) != nullptr;
       l.end_frame();
       most = std::max(most, ready);
       platform::sleep_us(3000);
     }
-    CHECK(most == 3);
+    CHECK(most == ImageLoader::kSizes[kImageLarge].count);
+    CHECK(l.get(a) == p);  // the other sizes have their own room
     l.stop();
     CHECK(l.stats().failed == 2);
   }
   const int before = server.calls;
   DiskCache again;
   ImageLoader l;  // after a restart: from the disk
-  CHECK(l.start(memory.data(), memory.size(), &again, dir(), index(), 1 << 20, &server));
+  CHECK(l.start(memory.data(), &again, dir(), index(), 1 << 20, &server));
   CHECK(wait_for(&l, a) && server.calls == before);
   l.stop();
   CHECK(l.stats().from_disk == 1 && l.stats().from_source == 0);

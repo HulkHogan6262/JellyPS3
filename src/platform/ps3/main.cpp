@@ -89,8 +89,7 @@ int main() {
   display.height = renderer.height();
   display.picture_memory_size = FrameQueue::kFrameSize * FrameQueue::kMaxFrames;
   display.picture_memory = renderer.picture_memory(display.picture_memory_size);
-  display.image_memory_size = ImageLoader::kBytes * 96;  // 20 MB: six screens of posters
-  display.image_memory = renderer.picture_memory(display.image_memory_size);
+  display.image_memory = renderer.picture_memory(ImageLoader::memory_size());
   display.video_memory_total = renderer.video_memory_total();
   display.video_memory_used = renderer.video_memory_used();
   {

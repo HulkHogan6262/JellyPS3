@@ -1,7 +1,7 @@
 // Development build:
 //   jellyps3-desktop [--size WxH]                      window (needs SDL2)
 // Both: [--server ADDRESS]  sets the server; a screenshot then waits for its answer.
-//   jellyps3-desktop --screenshot OUT.ppm [--tab N] [--lang fr|en] [--size WxH]
+//   jellyps3-desktop --screenshot OUT.ppm [--tab N] [--press KEYS] [--lang fr|en] [--size WxH]
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -77,18 +77,19 @@ static int run_window(App* app, DrawList* list, FontAtlas* atlas, SoftRenderer* 
 #endif
 
 int main(int argc, char** argv) {
-  int w = 1280, h = 720, tab = 0;
-  const char *shot = nullptr, *lang = nullptr, *server = nullptr;
+  int w = 1280, h = 720, tab = -1;
+  const char *shot = nullptr, *lang = nullptr, *server = nullptr, *press = nullptr;
   for (int i = 1; i < argc; i++) {
     const bool more = i + 1 < argc;
     if (!strcmp(argv[i], "--size") && more) sscanf(argv[++i], "%dx%d", &w, &h);
     else if (!strcmp(argv[i], "--screenshot") && more) shot = argv[++i];
     else if (!strcmp(argv[i], "--tab") && more) tab = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--press") && more) press = argv[++i];
     else if (!strcmp(argv[i], "--server") && more) server = argv[++i];
     else if (!strcmp(argv[i], "--lang") && more) lang = argv[++i];
     else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
   }
-  if (w < 320 || h < 240 || w > 4096 || h > 4096 || tab < 0 || tab >= App::kTabCount) return 2;
+  if (w < 320 || h < 240 || w > 4096 || h > 4096 || tab < -1 || tab >= App::kTabCount) return 2;
 
   std::string regular, semibold;
   if (!read_file("assets/fonts/NotoSans-Regular.ttf", &regular, 4 << 20) ||
@@ -105,9 +106,8 @@ int main(int argc, char** argv) {
   DisplayInfo display;
   display.width = w;
   display.height = h;
-  std::vector<uint8_t> images(ImageLoader::kBytes * 96);
+  std::vector<uint8_t> images(ImageLoader::memory_size());
   display.image_memory = images.data();
-  display.image_memory_size = images.size();
   App app;  // after the memory it writes to
   app.start(display);
 
@@ -117,12 +117,23 @@ int main(int argc, char** argv) {
     for (int i = 0; server && i < 2000 && (app.online().state().activity != kActNone); i++) platform::sleep_us(10000);
     for (int i = 0; i < 500 && !app.storage_done(); i++) platform::sleep_us(10000);
     if (lang) app.set_language(!strcmp(lang, "fr") ? kFrench : kEnglish);
-    app.show(App::Tab(tab));
+    if (tab >= 0) app.show(App::Tab(tab));
     PadState pad;
     pad.connected = true;
     if (tab == App::kTabPad) pad.buttons = kCross;  // show what a press looks like
     app.update(pad, platform::time_us());
     app.draw(&list);
+    // One second after each key: u d l r, x (Cross), c, s, t, 1 and 2 (L1, R1); any other character waits.
+    static const char kKeys[] = "udlrxcst12";
+    static const uint32_t kButtons[] = {kUp, kDown, kLeft, kRight, kCross, kCircle, kSquare, kTriangle, kL1, kR1};
+    for (const char* p = press; p && *p; p++)
+      for (int frame = 0; frame < 60; frame++) {
+        const char* key = strchr(kKeys, *p);
+        pad.buttons = key && frame < 5 ? kButtons[key - kKeys] : 0;
+        app.update(pad, platform::time_us());
+        app.draw(&list);
+        platform::sleep_us(16000);
+      }
     soft.draw(list, atlas, App::kClearColor);
     return soft.write_ppm(shot) ? 0 : 1;
   }

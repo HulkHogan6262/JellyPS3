@@ -5,7 +5,7 @@
 
 The server listens on 127.0.0.1 only and is destroyed afterwards. Its address is
 written to DATA_DIR/tmp/api-test.cfg. With JELLYPS3_APP=1, the application's settings
-are prepared too; with JELLYPS3_APP=session it starts signed in. A series of one episode, and three generated films of 20 s: "Direct"
+are prepared too; with JELLYPS3_APP=session it starts signed in. A series of two seasons (3 + 1 episodes), and three generated films of 20 s: "Direct"
 (H.264, AAC at a low rate, which reaches the player long after the pictures) can be sent as it is, "Convert" (HEVC 10 bits, E-AC3 5.1) cannot, and "Short" has sound for its first 5 s only.
 Accounts: tester / "pass \\"é word", and nopass without a password.
 """
@@ -76,11 +76,14 @@ try:
         sys.exit("cannot generate the films")
     # A poster for one film and for a series of one episode; more films to look at the interface.
     script = """set -e
+        nfo() { printf '<?xml version="1.0" encoding="utf-8"?><movie><title>%s</title><year>2001</year><plot>%s</plot><genre>Drame</genre></movie>' "$2" "$3" > "$1"; }
+        nfo "/media/films/Convert (2001)/Convert (2001).nfo" "Convert (2001)" "Résumé du film."
+        /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i "mandelbrot=s=1280x720" -frames:v 1 "/media/films/Direct (2001)/backdrop.jpg"
         poster() { /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i "gradients=s=600x900:c0=$2:c1=$3:x0=0:y0=0:x1=600:y1=900:n=2" -frames:v 1 "$1/poster.jpg"; }
         short="/media/films/Short (2001)/Short (2001).mkv"
         poster "/media/films/Direct (2001)" red yellow
-        mkdir -p "/media/shows/Serie/Season 01"
-        cp "$short" "/media/shows/Serie/Season 01/Serie S01E02.mkv"
+        mkdir -p "/media/shows/Serie/Season 01" "/media/shows/Serie/Season 02"
+        for e in S01E01 S01E02 S01E03 S02E01; do ln "$short" "/media/shows/Serie/Season ${e:1:2}/Serie $e.mkv"; done
         poster /media/shows/Serie blue lime
         for i in $(seq 10 $1); do
           d="/media/films/Film $i, un titre assez long (19$i)"; mkdir "$d"; ln "$short" "$d/Film $i, un titre assez long (19$i).mkv"
@@ -88,7 +91,7 @@ try:
         done"""
     more = 60 if os.environ.get("JELLYPS3_APP") else 0
     podman("exec", box, "bash", "-c", script, "bash", str(more))
-    expected = len(films) + 1 + max(0, more - 9)
+    expected = len(films) + 4 + max(0, more - 9)
     for name, kind, path in (("Films", "movies", "/media/films"), ("Series", "tvshows", "/media/shows")):
         call("POST", f"/Library/VirtualFolders?name={name}&collectionType={kind}&refreshLibrary=true&paths={path}",
          {"LibraryOptions": {"EnableInternetProviders": False, "PathInfos": [{"Path": path}],
@@ -112,14 +115,22 @@ try:
         (data / "config/session.cfg").unlink(missing_ok=True)
         settings = f"language=fr\nserver={base}\n".encode()
         (data / "config/settings.cfg").write_bytes(settings + b"#crc=%08x\n" % zlib.crc32(settings))
+        me = call("GET", "/Users/Me", token=admin)
         if os.environ["JELLYPS3_APP"] == "session":
-            me = call("GET", "/Users/Me", token=admin)
             text = f"server={base}\ntoken={admin}\nuser_id={me['Id']}\nuser_name=tester\n".encode()
             (data / "config/session.cfg").write_bytes(text + b"#crc=%08x\n" % zlib.crc32(text))
+        # Something to resume, on the home page.
+        for film, percent in (("Direct", 40), ("Convert", 75)):
+            item = next(f for f in found if f["Name"].startswith(film))
+            call("POST", f"/UserItems/{item['Id']}/UserData?userId={me['Id']}",
+                 {"PlaybackPositionTicks": item["RunTimeTicks"] * percent // 100, "PlayedPercentage": percent}, admin)
+    if os.environ.get("TEST_PART"):
+        (data / "tmp/tests.txt").write_text(os.environ["TEST_PART"])
     os.environ["JELLYFIN_BOX"], os.environ["JELLYFIN_URL"], os.environ["JELLYFIN_TOKEN"] = box, base, admin
     status = subprocess.run(command).returncode
 finally:
     subprocess.run(["podman", "kill", box], capture_output=True)
+    (data / "tmp/tests.txt").unlink(missing_ok=True)  # or the other tests run by halves
     if os.environ.get("JELLYPS3_APP"):  # or the next tests in this RPCS3 find the session
         for name in ("settings.cfg", "session.cfg"):
             (data / "config" / name).unlink(missing_ok=True)

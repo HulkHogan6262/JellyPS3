@@ -10,7 +10,7 @@
 #   make test-api(-ps3)  sign-in against a real Jellyfin server started in a container
 #   make test-tls-ps3  mbedTLS self-tests as a PS3 program, run in RPCS3
 #   make run-rpcs3  installs the package content in a private RPCS3 and starts it
-VERSION  := 0.8.0
+VERSION  := 0.9.0
 TITLE    := JellyPS3
 TITLE_ID := JFPS30001
 CONTENT_ID := UP0001-$(TITLE_ID)_00-0000000000000000
@@ -195,7 +195,7 @@ $(B)/ps3/tests.elf: $(PS3_TEST_OBJ) $(B)/ps3/$(CJSON).o $(FONT_OBJ)
 test-ps3: $(B)/ps3/tests.self $(PKG) $(B)/ps3/JellyPS3.self
 	scripts/install-rpcs3.sh $(TITLE_ID)
 	cp $< $(RPCS3_USRDIR)/tests.self
-	scripts/run-rpcs3.sh -r Null -t 60 -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/tests.self | tee $(B)/ps3/tests.log
+	scripts/run-rpcs3.sh -t 60 -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/tests.self | tee $(B)/ps3/tests.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/tests.log
 
 $(B)/ps3/net-tests.elf: $(NET_TEST_SRC:%.cpp=$(B)/ps3/%.o) $(PS3_PLATFORM_OBJ) $(B)/ps3/$(CJSON).o $(FONT_OBJ)
@@ -203,7 +203,7 @@ $(B)/ps3/net-tests.elf: $(NET_TEST_SRC:%.cpp=$(B)/ps3/%.o) $(PS3_PLATFORM_OBJ) $
 test-net-ps3: $(B)/ps3/net-tests.self $(PKG) $(B)/ps3/JellyPS3.self
 	scripts/install-rpcs3.sh $(TITLE_ID)
 	cp $< $(RPCS3_USRDIR)/net-tests.self
-	tests/net/run.py $(RPCS3_USRDIR) -- scripts/run-rpcs3.sh -r Null -t 60 \
+	tests/net/run.py $(RPCS3_USRDIR) -- scripts/run-rpcs3.sh -t 60 \
 	  -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/net-tests.self | tee $(B)/ps3/net-tests.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/net-tests.log
 
@@ -212,22 +212,27 @@ $(B)/ps3/probe.elf: $(PROBE_SRC:%.cpp=$(B)/ps3/%.o) $(PS3_PLATFORM_OBJ) $(B)/ps3
 test-online-ps3: $(B)/ps3/probe.self $(PKG) $(B)/ps3/JellyPS3.self
 	scripts/install-rpcs3.sh $(TITLE_ID)
 	cp $< $(RPCS3_USRDIR)/probe.self
-	scripts/run-rpcs3.sh -r Null -t 90 -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/probe.self | tee $(B)/ps3/probe.log
+	scripts/run-rpcs3.sh -t 90 -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/probe.self | tee $(B)/ps3/probe.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/probe.log
 
 $(B)/ps3/api-tests.elf: $(API_TEST_SRC:%.cpp=$(B)/ps3/%.o) $(PS3_PLATFORM_OBJ) $(B)/ps3/$(CJSON).o $(FONT_OBJ)
 	ppu-g++ $(PS3_LDFLAGS) $^ $(PS3_LIBS) -o $@
+# In two halves at the same time: a film is played at its real speed.
 test-api-ps3: $(B)/ps3/api-tests.self $(PKG) $(B)/ps3/JellyPS3.self
-	scripts/install-rpcs3.sh $(TITLE_ID)
-	cp $< $(RPCS3_USRDIR)/api-tests.self
-	tests/jellyfin/run.py $(RPCS3_USRDIR) -- scripts/run-rpcs3.sh -r Null -t 120 \
-	  -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/api-tests.self | tee $(B)/ps3/api-tests.log
-	@grep -q 'TESTS PASSED' $(B)/ps3/api-tests.log
+	@for p in 0 1; do $(MAKE) --no-print-directory api-ps3-part RPCS3_INSTANCE=api$$p PART=$$p & done; wait
+	@for p in 0 1; do grep -q 'TESTS PASSED' $(B)/ps3/api-tests-$$p.log || exit 1; done
+.PHONY: api-ps3-part
+api-ps3-part:
+	RPCS3_INSTANCE=$(RPCS3_INSTANCE) scripts/install-rpcs3.sh $(TITLE_ID)
+	cp $(B)/ps3/api-tests.self $(RPCS3_USRDIR)/api-tests.self
+	TEST_PART=$(PART)/2 RPCS3_INSTANCE=$(RPCS3_INSTANCE) tests/jellyfin/run.py $(RPCS3_USRDIR) -- scripts/run-rpcs3.sh -t 120 \
+	  -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/api-tests.self > $(B)/ps3/api-tests-$(PART).log
+	@grep -E '^(ok|FAIL|TESTS)|^ +FAILED' $(B)/ps3/api-tests-$(PART).log
 
 $(B)/ps3/tls-selftest.elf: $(B)/ps3/tests/tls/crypto_selftest.o $(B)/ps3/src/tls/mbedtls_platform.o $(B)/ps3/src/platform/ps3/platform_ps3.o
 	ppu-g++ $(PS3_LDFLAGS) $^ $(PS3_LIBS) -o $@
 test-tls-ps3: $(B)/ps3/tls-selftest.self
-	scripts/run-rpcs3.sh -r Null -t 40 -m 'TESTS (PASSED|FAILED)' $< | tee $(B)/ps3/tls.log
+	scripts/run-rpcs3.sh -t 40 -m 'TESTS (PASSED|FAILED)' $< | tee $(B)/ps3/tls.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/tls.log
 
 assets:

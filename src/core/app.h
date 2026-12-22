@@ -14,6 +14,7 @@
 #include "core/storage.h"
 #include "input/input.h"
 #include "renderer/draw_list.h"
+#include "ui/browser.h"
 #include "ui/i18n.h"
 
 struct DisplayInfo {
@@ -21,20 +22,19 @@ struct DisplayInfo {
   bool text_input = false;  // the platform can ask the user for text
   void* picture_memory = nullptr;  // where the display can read decoded pictures; null: no video
   size_t picture_memory_size = 0;
-  void* image_memory = nullptr;    // same for the posters; null: titles only
-  size_t image_memory_size = 0;
+  void* image_memory = nullptr;    // same for the posters, ImageLoader::memory_size() bytes; null: titles only
   uint32_t video_memory_total = 0, video_memory_used = 0;  // 0 when unknown
 };
 
 // Text the user must type, on the console's keyboard.
 struct TextRequest {
-  enum Kind { kUrl, kName, kPassword } kind = kUrl;
+  enum Kind { kUrl, kName, kPassword, kSearch } kind = kUrl;
   std::string title, initial;
 };
 
 class App {
  public:
-  enum Tab { kTabSystem, kTabNetwork, kTabAccount, kTabLibrary, kTabStorage, kTabVideo, kTabPad, kTabCount };
+  enum Tab { kTabSystem, kTabNetwork, kTabAccount, kTabStorage, kTabVideo, kTabPad, kTabCount };
   static const uint32_t kClearColor = 0x0B0A14;
 
   App();
@@ -54,7 +54,9 @@ class App {
   // For tests and screenshots.
   bool set_server(const std::string& typed);
   Online& online() { return online_; }
-  void show(Tab tab) { tab_ = tab; }
+  void show(Tab tab) { tab_ = tab, settings_ = true; }
+  bool in_settings() const { return settings_; }
+  Browser& browser() { return browser_; }
   void set_language(Language lang);
   Tab tab() const { return tab_; }
   Language language() const { return lang_; }
@@ -86,15 +88,16 @@ class App {
   void draw_network(DrawList* l);
   void draw_account(DrawList* l);
   void ask(TextRequest::Kind kind, StringId title, const std::string& initial);
-  std::string error_text(const ApiResult& r) const;
+  static std::string api_error(Language lang, const ApiResult& r);
+  std::string error_text(const ApiResult& r) const { return api_error(lang_, r); }
   void draw_storage(DrawList* l);
   std::string play_counts() const;
   void draw_video(DrawList* l);
   static void job_video(void* self);
   void draw_pad(DrawList* l);
-  void draw_library(DrawList* l);
-  void draw_title(DrawList* l, const std::string& s, float x, float y, float room, int lines);
-  void update_library(uint32_t hit, uint32_t nav);
+  void update_settings(uint32_t hit, uint32_t nav);
+  void try_play();
+  std::string playback_error() const;
   void end_playback();
 
   JobQueue io_;
@@ -122,9 +125,10 @@ class App {
   bool streaming_ = false;   // the playback comes from the server
   uint64_t played_since_ = 0;
   std::string played_name_;
-  std::vector<VideoItem> videos_;
-  int videos_version_ = 0, selected_ = 0;
-  bool asked_videos_ = false, show_result_ = false;  // result of the last playback, until the user moves
+  Browser browser_;
+  bool settings_ = false;     // the tabs are on screen, not the server's content
+  bool want_play_ = false;    // as soon as the network is free
+  bool show_error_ = false;   // of the last playback, until the user moves
   bool picture_ = false, played_ = false;  // a picture is on screen; a playback has ended
   uint64_t now_ = 0;
   VideoReport video_[2];     // owned by the job while kVideoRunning

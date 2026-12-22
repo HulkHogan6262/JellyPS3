@@ -2,11 +2,10 @@
 # Run a PS3 .self in RPCS3 with a configuration private to this repository
 # (build/rpcs3), so the developer's own RPCS3 setup is never modified.
 #
-#   scripts/run-rpcs3.sh [-m REGEX] [-t SECONDS] [-r RENDERER] FILE.self
+#   scripts/run-rpcs3.sh [-m REGEX] [-t SECONDS] FILE.self
 #
 #   -m  stop as soon as this regex shows up on the TTY (otherwise run until -t)
 #   -t  hard limit in seconds (default 45)
-#   -r  Vulkan (default) or Null (no picture, for pure logic tests)
 #   -i  interactive: no limit, stop by closing the window
 #
 # Exit status: 0 marker seen (or no marker asked), 1 emulator stopped or limit hit.
@@ -15,10 +14,10 @@
 # that already has it (RPCS3_FIRMWARE_FROM, default ~/.config/rpcs3).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-marker='' limit=45 renderer=Vulkan interactive=0
-while getopts 'm:t:r:i' o; do
+marker='' limit=45 interactive=0
+while getopts 'm:t:i' o; do
   case $o in
-    m) marker=$OPTARG ;; t) limit=$OPTARG ;; r) renderer=$OPTARG ;; i) interactive=1 ;;
+    m) marker=$OPTARG ;; t) limit=$OPTARG ;; i) interactive=1 ;;
     *) exit 2 ;;
   esac
 done
@@ -39,10 +38,18 @@ if [ ! -d "$cfg/dev_flash/sys/external" ]; then
   cp -r --reflink=auto "$from"/dev_flash "$from"/dev_flash2 "$from"/dev_flash3 "$cfg/"
   cp -r "$from/config.yml" "$from/Icons" "$from/GuiConfigs" "$cfg/" 2>/dev/null || true
 fi
-# The first run compiles the firmware modules (cached afterwards); leave the
+# A new instance starts with the firmware modules another one has compiled.
+if [ ! -d "$log/cache" ] && [ -d "$root/build/rpcs3/cache/rpcs3/cache" ]; then
+  cp -r --reflink=auto "$root/build/rpcs3/cache/rpcs3/cache" "$log/"
+fi
+# "Null" is quoted: YAML reads a bare one as "no value", and RPCS3 then keeps the real sound.
+# The Null video renderer is no option: with it, RPCS3 0.0.44 never starts the program.
+# The shader interpreter, if the developer chose it, prepares thousands of shaders on the CPU
+# in each new instance. The first run compiles the firmware modules (cached afterwards); leave the
 # developer some CPU meanwhile.
-sed -i -E "/^Video:/,/^[A-Z]/s/^  Renderer: .*/  Renderer: $renderer/
-  /^Audio:/,/^[A-Z]/s/^  Renderer: .*/  Renderer: ${RPCS3_AUDIO:-Null}/
+sed -i -E "/^Video:/,/^[A-Z]/s/^  Renderer: .*/  Renderer: Vulkan/
+  /^Audio:/,/^[A-Z]/s/^  Renderer: .*/  Renderer: \"${RPCS3_AUDIO:-Null}\"/
+  s/^  Shader Mode: .*/  Shader Mode: Async Recompiler (multi-threaded)/
   s/^  Internet enabled: .*/  Internet enabled: Connected/
   s/^  LLVM Precompilation: .*/  LLVM Precompilation: false/
   s/^  Max LLVM Compile Threads: .*/  Max LLVM Compile Threads: ${RPCS3_LLVM_THREADS:-10}/" "$cfg/config.yml"
@@ -80,6 +87,8 @@ done
 # Optional hook, run while the emulator is still alive (e.g. a screenshot).
 [ -z "${RPCS3_HOOK:-}" ] || eval "$RPCS3_HOOK" || echo "run-rpcs3: hook failed" >&2
 echo "run-rpcs3: $((i / 4))s, status $status"
+used=$(sed -n '/Used configuration/,$p' "$log/RPCS3.log" 2>/dev/null | grep -aE '^  Renderer:' | head -2 | tr -d ' "\n')
+[ "$used" = "Renderer:VulkanRenderer:${RPCS3_AUDIO:-Null}" ] || echo "run-rpcs3: settings not applied: $used" >&2
 cat "$log/TTY.log" 2>/dev/null || true
 grep -aE '^·[FU] ' "$log/RPCS3.log" 2>/dev/null | cut -c1-300 | head -20 || true
 exit $status

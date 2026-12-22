@@ -1,0 +1,103 @@
+// The server's content on screen: home, libraries, series, film page, search.
+// Screens are stacked; the one on top says what it needs and Online fetches it,
+// one request at a time.
+#pragma once
+#include <map>
+#include <string>
+#include <vector>
+
+#include "cache/image_loader.h"
+#include "core/online.h"
+#include "renderer/draw_list.h"
+#include "ui/i18n.h"
+
+class Browser {
+ public:
+  enum Wish { kNothing, kPlay, kSearch, kSettings };  // what only the application can do
+
+  Browser() { reset(); }
+  void reset();  // another server or user
+  Wish update(uint32_t hit, uint32_t nav, const OnlineState& net, Online* online);
+  void search(const std::string& text);
+  const std::string& play_id() const { return play_id_; }
+  const std::string& play_name() const { return play_name_; }
+
+  struct Context {
+    Language lang;
+    const OnlineState* net;
+    ImageLoader* images;
+    std::string error;  // a playback that went wrong
+    bool can_play, can_type;
+    std::string (*error_text)(Language, const ApiResult&);
+  };
+  void draw(DrawList* l, const Context& c);
+
+  int depth() const { return int(stack_.size()); }
+  MediaQuery::Kind kind() const { return stack_.back().query.kind; }
+  bool ready() const { return stack_.back().loaded; }
+
+  static const int kPage = 100;  // items per request
+
+ private:
+  struct Screen {
+    MediaQuery query;
+    std::string title;
+    bool loaded = false, failed = false;
+    ApiResult result;
+    std::vector<Shelf> shelves;  // home; the first one is the libraries
+    std::vector<int> columns;    // home: selected item of each shelf
+    std::vector<float> scroll_x;
+    int row = 0;
+    // A library or a season. Only the pages around the selection stay in memory.
+    std::map<int, std::vector<MediaItem>> pages;
+    int total = -1, selected = 0;  // -1: not known yet
+    MediaItem item;                // series, details
+    std::vector<MediaItem> seasons;
+    int season = 0;
+    std::string season_id;  // the one to open on
+    float scroll_y = 0, scroll_season = 0;
+
+    const MediaItem* at(int index) const;
+  };
+  Screen& top() { return stack_.back(); }
+  void push(const MediaQuery& query, const std::string& title, Online* online);
+  void pop(Online* online);
+  void open(const MediaItem& item, Online* online);
+  void play(const MediaItem& item);
+  void receive(MediaPage* page);
+  static MediaList list_of(const Screen& s);
+  static bool paged(const Screen& s) { return s.query.kind == MediaQuery::kList || s.query.kind == MediaQuery::kSeries; }
+  static bool needs(const Screen& s, MediaQuery* query);
+  static const MediaItem* selected(const Screen& s);
+  void choose_season(int index);
+  void reload();
+
+  const char* t(StringId id) const { return tr(c_->lang, id); }
+  std::string name_of(const MediaItem& i) const;    // "Series • S1 E2 • Title"
+  std::string detail_of(const MediaItem& i) const;  // "2001 • 1 h 52"
+  std::string number_of(const MediaItem& i) const;
+  std::string shelf_title(const Shelf& s) const;
+  void approach(float* value, float target) const;
+  void draw_welcome(DrawList* l);
+  void draw_home(DrawList* l);
+  void draw_grid(DrawList* l);
+  void draw_series(DrawList* l);
+  void draw_details(DrawList* l);
+  void draw_status(DrawList* l, float x, float y);  // loading, error, nothing
+  void draw_error(DrawList* l);
+  void draw_backdrop(DrawList* l, const MediaItem& i, float width, float alpha);
+  void draw_card(DrawList* l, const MediaItem* i, float x, float y, float w, float h, bool focused);
+  void draw_marks(DrawList* l, const MediaItem& i, float x, float y, float w, float h);
+  void draw_name(DrawList* l, const std::string& s, float x, float y, float w, int lines);
+
+  std::vector<Screen> stack_;
+  MediaQuery asked_;  // running; kNone when nothing is
+  std::string pending_search_;
+  std::string play_id_, play_name_;
+  bool unsupported_ = false;  // what the user tried to open
+  const Context* c_ = nullptr;  // during draw()
+  uint64_t last_us_ = 0;
+  float dt_ = 0;
+  std::string backdrop_;
+  uint64_t backdrop_since_ = 0, backdrop_shown_ = 0;
+};

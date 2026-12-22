@@ -109,8 +109,8 @@ Done on the HEN console: 1 to 9. Repeat on CFW and with each release.
    the TLS version and the response time appear. Try it over Wi-Fi and over cable.
 9. Cancel the keyboard, then open it again.
 
-Version 0.3.0: 10 and 13 done on the HEN console; 11 failed (Square did nothing), to repeat with
-0.3.1; 12 not reported.
+Version 0.3.0: 10 and 13 done on the HEN console; 11 works since 0.3.1; the user
+reports that 0.3.1 works, without detailing 12.
 
 10. Account tab: Cross shows a Quick Connect code; enter it on another device; your name appears.
 11. SELECT signs out; Square signs in with name and password; the password is hidden while typed.

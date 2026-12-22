@@ -3,7 +3,7 @@
 ## 0.3.1 (unreleased)
 
 - User name and password: open the console's keyboard with the settings Movian uses, after a report
-  that Square did nothing on a HEN console. Not confirmed yet.
+  that Square did nothing on a HEN console. Confirmed on that console.
 - A keyboard that cannot open is now reported on screen with its error code.
 
 ## 0.3.0 (unreleased)

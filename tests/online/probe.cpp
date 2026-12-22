@@ -29,8 +29,8 @@ TEST(online_servers) {
     q.timeout_ms = 8000;
     HttpResponse r;
     c.perform(q, &r);
-    printf("  %s: error %d, HTTP %d, %s, %u ms, handshake %u ms, %u bytes\n", q.url.c_str(), int(r.error),
-           r.status, r.tls_version.c_str(), unsigned(r.total_ms), unsigned(r.handshake_ms), unsigned(r.body.size()));
+    printf("  %s: error %d, HTTP %d, %s %s, %u ms, handshake %u ms, %u bytes\n", q.url.c_str(), int(r.error),
+           r.status, r.tls_version.c_str(), r.cipher.c_str(), unsigned(r.total_ms), unsigned(r.handshake_ms), unsigned(r.body.size()));
     CHECK(r.error == sites[i].expected);
   }
 }

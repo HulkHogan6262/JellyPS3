@@ -140,6 +140,8 @@ def serve(cert=None, version=None):
         s.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         s.context.set_ciphers("DEFAULT:@SECLEVEL=0")
         s.context.load_cert_chain(work / f"{cert}.pem", work / f"{cert}.key")
+        # Follow the client's order, like Cloudflare does for phones.
+        s.context.options &= ~ssl.OP_CIPHER_SERVER_PREFERENCE
         if version:
             s.context.minimum_version = s.context.maximum_version = version
     threading.Thread(target=s.serve_forever, daemon=True).start()

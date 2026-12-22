@@ -29,6 +29,9 @@ struct HttpRequest {
   // Secrets go in "Authorization", which is dropped when a redirect leaves the host.
   std::vector<std::pair<std::string, std::string> > headers;
   std::string body, content_type;
+  // Receives the body piece by piece instead of HttpResponse::body; false stops.
+  bool (*sink)(void* arg, const char* data, size_t size) = nullptr;
+  void* sink_arg = nullptr;
   size_t max_response = 4 * 1024 * 1024;
   uint32_t connect_timeout_ms = 10000, timeout_ms = 30000;
   bool allow_http = false;  // the user chose http://; still limited to local addresses
@@ -41,8 +44,9 @@ struct HttpResponse {
   std::string body, content_type;
   std::string location;     // of a redirect that was not followed
   std::string tls_version;  // "TLSv1.3", empty over plain HTTP
+  std::string cipher;       // "TLS1-3-CHACHA20-POLY1305-SHA256"
   std::string detail;       // technical reason, in English, for the log
-  uint32_t total_ms = 0, handshake_ms = 0;
+  uint32_t total_ms = 0, handshake_ms = 0, first_byte_ms = 0;
   bool reused_connection = false;
 };
 

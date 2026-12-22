@@ -55,6 +55,7 @@ TEST(net_tls_versions) {
   HttpResponse r = get(url("tls12", "/hello"));
   CHECK(r.error == kHttpOk && r.status == 200 && r.body == "hello" && r.tls_version == "TLSv1.2");
   CHECK(r.content_type == "text/plain");
+  CHECK(r.cipher.find("CHACHA20") != std::string::npos);  // much faster than AES on the PPU
   r = get(url("tls13", "/hello"));
   CHECK(r.error == kHttpOk && r.body == "hello" && r.tls_version == "TLSv1.3");
   CHECK(get(format("https://127.0.0.1:%d/hello", port("good"))).error == kHttpOk);  // address in the certificate
@@ -187,4 +188,25 @@ TEST(net_failures_are_bounded) {
   client().perform(q, &r);
   CHECK(r.error == kHttpCancelled && platform::time_us() - start < 2500000);
   t.join();
+}
+
+static bool take_some(void* arg, const char*, size_t n) {
+  size_t* left = static_cast<size_t*>(arg);
+  if (*left < n) return false;
+  *left -= n;
+  return true;
+}
+TEST(net_body_to_sink) {
+  HttpRequest q;
+  HttpResponse r;
+  size_t left = 1000000;
+  q.url = url("good", "/big");
+  q.sink = take_some;
+  q.sink_arg = &left;
+  q.max_response = 10;  // does not apply
+  client().perform(q, &r);
+  CHECK(r.error == kHttpOk && left == 0 && r.body.empty());
+  left = 1000;
+  client().perform(q, &r);
+  CHECK(r.error == kHttpProtocol);
 }

@@ -27,6 +27,7 @@ struct Transfer {
 
 size_t on_body(char* data, size_t, size_t n, void* arg) {
   Transfer* t = static_cast<Transfer*>(arg);
+  if (t->request->sink) return t->request->sink(t->request->sink_arg, data, n) ? n : 0;
   if (t->response->body.size() + n > t->request->max_response) {
     t->too_large = true;
     return 0;
@@ -47,8 +48,12 @@ int on_connected(void* arg, char* remote_ip, char*, int, int) {
   curl_easy_getinfo(t->curl, CURLINFO_SCHEME, &scheme);
   if (scheme && strcasecmp(scheme, "https") == 0) {
     curl_tlssessioninfo* tls = nullptr;
-    if (curl_easy_getinfo(t->curl, CURLINFO_TLS_SSL_PTR, &tls) == CURLE_OK && tls && tls->internals)
-      t->response->tls_version = mbedtls_ssl_get_version(static_cast<mbedtls_ssl_context*>(tls->internals));
+    if (curl_easy_getinfo(t->curl, CURLINFO_TLS_SSL_PTR, &tls) == CURLE_OK && tls && tls->internals) {
+      mbedtls_ssl_context* ssl = static_cast<mbedtls_ssl_context*>(tls->internals);
+      t->response->tls_version = mbedtls_ssl_get_version(ssl);
+      const char* cipher = mbedtls_ssl_get_ciphersuite(ssl);
+      if (cipher) t->response->cipher = cipher;
+    }
     return CURL_PREREQFUNC_OK;
   }
   if (t->request->allow_http && is_local_ipv4(remote_ip)) return CURL_PREREQFUNC_OK;
@@ -56,8 +61,24 @@ int on_connected(void* arg, char* remote_ip, char*, int, int) {
   return CURL_PREREQFUNC_ABORT;
 }
 
+// The library's own list with ChaCha20-Poly1305 first: the PPU has no AES instructions
+// and decrypts it many times faster. Nothing is added or removed.
+const int* cipher_order() {
+  static std::vector<int> order;
+  if (order.empty()) {
+    for (int pass = 0; pass < 2; pass++)
+      for (const int* id = mbedtls_ssl_list_ciphersuites(); *id; id++) {
+        const char* name = mbedtls_ssl_get_ciphersuite_name(*id);
+        if ((strstr(name, "CHACHA20") != nullptr) == (pass == 0)) order.push_back(*id);
+      }
+    order.push_back(0);
+  }
+  return order.data();
+}
+
 CURLcode on_tls_config(CURL*, void* config, void* chain) {
   // Parsed once: curl would otherwise parse the whole bundle for every connection.
+  mbedtls_ssl_conf_ciphersuites(static_cast<mbedtls_ssl_config*>(config), cipher_order());
   mbedtls_ssl_conf_ca_chain(static_cast<mbedtls_ssl_config*>(config),
                             static_cast<mbedtls_x509_crt*>(chain), nullptr);
   return CURLE_OK;
@@ -222,19 +243,21 @@ void HttpClient::perform(const HttpRequest& req, HttpResponse* res) {
   res->error = translate(code, t);
 
   long status = 0, connects = 0;
-  curl_off_t total = 0, tcp = 0, tls = 0;
+  curl_off_t total = 0, tcp = 0, tls = 0, first = 0;
   char *type = nullptr, *location = nullptr;
   curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
   curl_easy_getinfo(c, CURLINFO_NUM_CONNECTS, &connects);
   curl_easy_getinfo(c, CURLINFO_TOTAL_TIME_T, &total);
   curl_easy_getinfo(c, CURLINFO_CONNECT_TIME_T, &tcp);
   curl_easy_getinfo(c, CURLINFO_APPCONNECT_TIME_T, &tls);
+  curl_easy_getinfo(c, CURLINFO_STARTTRANSFER_TIME_T, &first);
   curl_easy_getinfo(c, CURLINFO_CONTENT_TYPE, &type);
   curl_easy_getinfo(c, CURLINFO_REDIRECT_URL, &location);
   res->status = int(status);
   if (type) res->content_type = type;
   if (location) res->location = location;
   res->total_ms = uint32_t(total / 1000);
+  res->first_byte_ms = uint32_t(first / 1000);
   res->handshake_ms = tls > tcp ? uint32_t((tls - tcp) / 1000) : 0;
   res->reused_connection = code == CURLE_OK && connects == 0;
   if (res->error != kHttpOk) {

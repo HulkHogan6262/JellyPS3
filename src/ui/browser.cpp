@@ -19,11 +19,16 @@ const int kColumns = 8;
 const float kPosterW = 122, kPosterH = 183, kStepY = 198, kGridY = 146;
 const float kStepX = (kLayoutW - 2 * kMarginX - kPosterW) / (kColumns - 1);
 
-const float kWideW = 256, kWideH = 144, kShelfTitle = 38, kShelfGap = 24, kShelvesY = 206;
+const float kWideW = 256, kWideH = 144, kShelfTitle = 36, kShelfGap = 16, kShelvesY = 202, kCaptionH = 58;
 
 const float kListX = 352, kEpisodeStep = 114, kEpisodesY = 168, kStillW = 160, kStillH = 90;
 
 bool is_wide(const Shelf& s) { return s.kind != MediaList::kLatest; }
+// A library's picture carries its name.
+bool has_caption(const Shelf& s) { return s.kind == MediaList::kResume || s.kind == MediaList::kNextUp; }
+float shelf_height(const Shelf& s) {
+  return kShelfTitle + (is_wide(s) ? kWideH : kPosterH) + (has_caption(s) ? kCaptionH : 0) + kShelfGap;
+}
 
 // Music, books, photos and live television have no player here.
 bool is_supported(const MediaItem& library) {
@@ -377,7 +382,7 @@ void Browser::draw_card(DrawList* l, const MediaItem* i, float x, float y, float
   if (focused) l->round_rect(x - 5, y - 5, w + 10, h + 10, 11, kViolet);
   const bool wide = w > h;
   ImageRef image;
-  if (i) image = !wide ? i->poster : i->type == kMediaLibrary ? i->poster.as(kImageStill) : i->still;
+  if (i) image = !wide ? i->poster : i->type == kMediaLibrary ? i->poster.as(kImageStill) : i->wide;
   const uint8_t* pixels = c_->images->get(image);
   l->round_rect(x, y, w, h, 7, focused ? rgb(0x0B0A14) : kEmpty);
   if (!i) return;
@@ -386,16 +391,22 @@ void Browser::draw_card(DrawList* l, const MediaItem* i, float x, float y, float
     l->image(pixels, size.width, size.height, x, y, w, h);
   } else if (!wide || i->type == kMediaLibrary || image.valid()) {
     draw_name(l, i->name, x + 8, y + 12, w - 16, wide ? 3 : 5);
-  } else {  // no wide image: the poster and the name beside it
-    const float pw = i->poster.valid() ? h * 2 / 3 : 0;
-    if (const uint8_t* poster = c_->images->get(i->poster))
-      l->image(poster, ImageLoader::kSizes[kImagePoster].width, ImageLoader::kSizes[kImagePoster].height, x, y, pw, h);
-    draw_name(l, i->series.empty() ? i->name : i->series + " " + number_of(*i), x + pw + 8, y + 12, w - pw - 16, 4);
+  } else if (const uint8_t* poster = c_->images->get(i->poster)) {  // no wide image; the name is below
+    const float pw = h * 2 / 3;
+    l->image(poster, ImageLoader::kSizes[kImagePoster].width, ImageLoader::kSizes[kImagePoster].height, x + (w - pw) / 2, y, pw, h);
   }
   draw_marks(l, *i, x, y, w, h);
 }
 
 // Fades into the background on its left and at its bottom.
+void Browser::draw_caption(DrawList* l, const MediaItem& i, float x, float y, float w, bool focused) {
+  const bool episode = i.type == kMediaEpisode && !i.series.empty();
+  l->text(kFontSmall, x, y, l->fit(kFontSmall, episode ? i.series : i.name, w), focused ? kText : kMuted);
+  const std::string number = number_of(i);
+  const std::string second = episode ? (number.empty() ? "" : number + kDot) + i.name : i.year ? format("%d", i.year) : "";
+  l->text(kFontSmall, x, y + 24, l->fit(kFontSmall, second, w), kMuted);
+}
+
 void Browser::draw_backdrop(DrawList* l, const MediaItem& i, float width, float alpha) {
   const uint64_t now = last_us_;
   const std::string key = i.backdrop.item + i.backdrop.tag;
@@ -466,14 +477,14 @@ void Browser::draw_home(DrawList* l) {
   }
 
   float target = 0;
-  for (int r = 0; r < s.row; r++) target += kShelfTitle + (is_wide(s.shelves[r]) ? kWideH : kPosterH) + kShelfGap;
+  for (int r = 0; r < s.row; r++) target += shelf_height(s.shelves[r]);
   approach(&s.scroll_y, target);
   l->clip(0, kShelvesY - 8, kLayoutW, kBottomY);
   float y = kShelvesY - s.scroll_y;
   for (int r = 0; r < int(s.shelves.size()) && y < kBottomY; r++) {
     const Shelf& shelf = s.shelves[r];
     const float cw = is_wide(shelf) ? kWideW : kPosterW, ch = is_wide(shelf) ? kWideH : kPosterH, step = cw + 20;
-    const float height = kShelfTitle + ch + kShelfGap;
+    const float height = shelf_height(shelf);
     const int n = int(shelf.items.size());
     const float view = kLayoutW - 2 * kMarginX;
     float x = std::max(0.0f, std::min(s.columns[r] * step - (view - cw) / 2, n * step - 20 - view));
@@ -482,7 +493,10 @@ void Browser::draw_home(DrawList* l) {
       l->text(kFontBody, kMarginX, y - 2, l->fit(kFontBody, shelf_title(shelf), view), r == s.row ? kText : kMuted);
       for (int k = 0; k < n; k++) {
         x = kMarginX + k * step - s.scroll_x[r];
-        if (x + cw > 0 && x < kLayoutW) draw_card(l, &shelf.items[k], x, y + kShelfTitle, cw, ch, r == s.row && k == s.columns[r]);
+        if (x + cw <= 0 || x >= kLayoutW) continue;
+        const bool focused = r == s.row && k == s.columns[r];
+        draw_card(l, &shelf.items[k], x, y + kShelfTitle, cw, ch, focused);
+        if (has_caption(shelf)) draw_caption(l, shelf.items[k], x, y + kShelfTitle + ch + 6, cw, focused);
       }
     }
     y += height;

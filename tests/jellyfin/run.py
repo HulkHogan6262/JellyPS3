@@ -88,6 +88,9 @@ try:
         mkdir -p "/media/shows/Serie/Season 01" "/media/shows/Serie/Season 02"
         for e in S01E01 S01E02 S01E03 S02E01; do ln "$short" "/media/shows/Serie/Season ${e:1:2}/Serie $e.mkv"; done
         poster /media/shows/Serie blue lime
+        for d in "/media/films/Long (2001)" /media/shows/Serie; do
+          /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i "testsrc2=s=1280x720" -frames:v 1 "$d/landscape.jpg"
+        done
         for i in $(seq 10 $1); do
           d="/media/films/Film $i, un titre assez long (19$i)"; mkdir "$d"; ln "$short" "$d/Film $i, un titre assez long (19$i).mkv"
           poster "$d" 0x$(printf %02x $((i * 4)))40a0 0x20$(printf %02x $((255 - i * 4)))60
@@ -127,6 +130,8 @@ try:
             item = next(f for f in found if f["Name"].startswith(film))
             call("POST", f"/UserItems/{item['Id']}/UserData?userId={me['Id']}",
                  {"PlaybackPositionTicks": item["RunTimeTicks"] * percent // 100, "PlayedPercentage": percent}, admin)
+        episode = call("GET", f"/Items?recursive=true&includeItemTypes=Episode&sortBy=SortName&limit=1&userId={me['Id']}", token=admin)["Items"][0]
+        call("POST", f"/UserPlayedItems/{episode['Id']}?userId={me['Id']}", token=admin)  # there is a next one to watch
     if os.environ.get("TEST_PART"):
         (data / "tmp/tests.txt").write_text(os.environ["TEST_PART"])
     os.environ["JELLYFIN_BOX"], os.environ["JELLYFIN_URL"], os.environ["JELLYFIN_TOKEN"] = box, base, admin

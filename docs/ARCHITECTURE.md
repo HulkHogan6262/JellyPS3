@@ -43,7 +43,7 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
 - **Home page:** up to 8 libraries of recent additions, each its own request. The raw answers are kept in
   `cache/metadata/home.json`, for the user and server named on its first line, and shown at start-up.
 - **Scrolling areas** are cut by `DrawList::clip`, on the CPU: the frame remains one vertex buffer.
-- **Images:** `ImageLoader`, on its own thread, takes them from video memory (35 MB: 96 posters, 24 wide
+- **Images:** `ImageLoader`, on its own thread, takes them from video memory (39 MB: 96 posters, 24 wide
   pictures, 4 large posters, 3 backgrounds; each size has its own room), else
   from `DiskCache`, else from the server through the network thread. The interface asks for what it
   shows at each frame and never waits. User actions interrupt a poster being received. An image drawn

@@ -180,7 +180,8 @@ Version 0.9.0, reported as perfect and quick to load on the HEN console, without
 32. During a film: no thin horizontal streaks around what moves. One was seen in RPCS3, in about one
     capture out of ten; stale pages of its texture cache are the likely cause, the player being unchanged.
 
-Version 0.9.1, not done yet:
+Version 0.9.1, reported as perfect on the HEN console, without details by item. Converted films take a
+little while to start again after a move: the server is slow. Not done: 37, watching to the end:
 
 33. During a film, Cross: picture and sound stop at once; Cross again: both go on in step.
 34. Right a few times, then R1: the bar moves, the film follows. Note how long it takes to start again,
@@ -189,3 +190,7 @@ Version 0.9.1, not done yet:
     Jellyfin client. Square plays from the start.
 36. A pause of more than five minutes, then Cross: the film goes on, if need be after a short wait.
 37. A film watched to its end is marked as watched and leaves "Continue watching".
+
+Version 0.9.2, not done yet:
+
+38. Home page: "Continue watching" and "Next up" show wide pictures, sharp, with the title below.

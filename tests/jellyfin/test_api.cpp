@@ -235,6 +235,7 @@ TEST(api_series_details_search) {
   CHECK(api().items(s, MediaList(MediaList::kEpisodes, v[0].id, seasons[0].id), &e, &total).ok() && e.size() == 3 && total == 3);
   if (e.size() != 3) return;
   CHECK(e[0].type == kMediaEpisode && e[0].number == 1 && e[2].number == 3 && e[0].season == 1 && e[0].series == "Serie");
+  CHECK(e[0].wide.valid() && e[0].wide == v[0].wide && e[0].wide.source == kSourceThumb);
   CHECK(e[0].poster == v[0].poster && !e[0].still.valid());  // no picture of its own: the poster of the series
   CHECK(api().items(s, MediaList(MediaList::kEpisodes, v[0].id, seasons[0].id, 1, 1), &e, &total).ok());
   CHECK(e.size() == 1 && e[0].number == 2 && total == 3);
@@ -292,20 +293,20 @@ TEST(api_images) {
   int total = 0;
   CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 4 && browse(s, "tvshows", &series, &total).ok());
   v.insert(v.end(), series.begin(), series.end());
-  int posters = 0, backdrops = 0;
+  int posters = 0, backdrops = 0, wides = 0;
   std::string jpeg;
   for (const MediaItem& i : v) {
-    const ImageRef images[] = {i.poster, i.poster.as(kImageLarge), i.backdrop};
+    const ImageRef images[] = {i.poster, i.poster.as(kImageLarge), i.backdrop, i.wide};
     for (const ImageRef& image : images) {
       if (!image.valid()) continue;
-      (image.kind == kImageBackdrop ? backdrops : posters)++;
+      (image.kind == kImageStill ? wides : image.kind == kImageBackdrop ? backdrops : posters)++;
       const ImageLoader::Size& size = ImageLoader::kSizes[image.kind];
       std::vector<uint8_t> pixels;
       CHECK(api().image(s, image, size.width, size.height, &jpeg).ok());
       CHECK(jpeg.size() > 500 && jpeg.size() < 300000 && decode_image(jpeg, size.width, size.height, true, &pixels));
     }
   }
-  CHECK(posters == 4 && backdrops == 1);
+  CHECK(posters == 4 && backdrops == 1 && wides == 3);
   CHECK(!v.empty() && api().image(s, ImageRef(v[0].id, "0123"), 192, 288, &jpeg).status == 404 && jpeg.empty());
 }
 

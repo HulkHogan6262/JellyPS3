@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.2 (unreleased)
+
+- "Continue watching" and "Next up" show the 16:9 picture of the film or series, chosen as the web
+  client does, with the title below, instead of a poster in a wide frame.
+- Wide pictures are sharper at 1080p.
+
 ## 0.9.1 (unreleased)
 
 - Pause (Cross or START), and moving in the film: left and right 10 s, L1/R1 1 min, L2/R2 5 min.

@@ -18,7 +18,7 @@ std::string key_of(const ImageRef& i) {
 }  // namespace
 
 // Posters: six screens of them.
-const ImageLoader::Size ImageLoader::kSizes[kImageKinds] = {{192, 288, 96}, {256, 144, 24}, {384, 576, 4}, {960, 540, 3}};
+const ImageLoader::Size ImageLoader::kSizes[kImageKinds] = {{192, 288, 96}, {384, 216, 24}, {384, 576, 4}, {960, 540, 3}};
 
 size_t ImageLoader::memory_size() {
   size_t n = 0;

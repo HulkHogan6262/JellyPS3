@@ -209,8 +209,8 @@ ApiResult JellyfinApi::sign_out(const Session& session) {
 namespace {
 const cJSON* child(const cJSON* o, const char* key) { return cJSON_GetObjectItemCaseSensitive(o, key); }
 
-ImageRef image_ref(const std::string& item, const std::string& tag, ImageKind kind) {
-  return plain_token(item) && plain_token(tag) ? ImageRef(item, tag, kind) : ImageRef();
+ImageRef image_ref(const std::string& item, const std::string& tag, ImageKind kind, ImageOrigin source = kSourcePrimary) {
+  return plain_token(item) && plain_token(tag) ? ImageRef(item, tag, kind, source) : ImageRef();
 }
 std::string first_text(const cJSON* array) {
   return cJSON_IsArray(array) && cJSON_IsString(array->child) ? array->child->valuestring : "";
@@ -250,9 +250,15 @@ bool read_item(const cJSON* i, MediaItem* m) {
   m->poster = image_ref(m->id, own, kImagePoster);
   if (m->type == kMediaEpisode) m->still = m->poster.as(kImageStill);
   if (!of_series.empty() && (m->type == kMediaEpisode || !m->poster.valid())) m->poster = image_ref(m->series_id, of_series, kImagePoster);
-  m->backdrop = image_ref(m->id, first_text(child(i, "BackdropImageTags")), kImageBackdrop);
+  m->backdrop = image_ref(m->id, first_text(child(i, "BackdropImageTags")), kImageBackdrop, kSourceBackdrop);
   if (!m->backdrop.valid())
-    m->backdrop = image_ref(Json::text(i, "ParentBackdropItemId"), first_text(child(i, "ParentBackdropImageTags")), kImageBackdrop);
+    m->backdrop = image_ref(Json::text(i, "ParentBackdropItemId"), first_text(child(i, "ParentBackdropImageTags")), kImageBackdrop, kSourceBackdrop);
+  // In the order of the web client.
+  m->wide = image_ref(m->id, Json::text(child(i, "ImageTags"), "Thumb"), kImageStill, kSourceThumb);
+  if (!m->wide.valid()) m->wide = image_ref(m->series_id, Json::text(i, "SeriesThumbImageTag"), kImageStill, kSourceThumb);
+  if (!m->wide.valid()) m->wide = image_ref(Json::text(i, "ParentThumbItemId"), Json::text(i, "ParentThumbImageTag"), kImageStill, kSourceThumb);
+  if (!m->wide.valid()) m->wide = m->backdrop.as(kImageStill);
+  if (!m->wide.valid()) m->wide = m->still;
   m->overview = Json::text(i, "Overview");
   return true;
 }
@@ -327,7 +333,7 @@ ApiResult JellyfinApi::items(const Session& session, const MediaList& l, std::ve
       if (l.extra == "tvshows") path += "&recursive=true&includeItemTypes=Series";
       break;
   }
-  path += "&userId=" + session.user_id + "&enableImageTypes=Primary,Backdrop&imageTypeLimit=1";
+  path += "&userId=" + session.user_id + "&enableImageTypes=Primary,Backdrop,Thumb&imageTypeLimit=1";
   const size_t mark = path.find("?&");
   if (mark != std::string::npos) path.erase(mark + 1, 1);
   HttpRequest q = request(path, session.token);
@@ -364,7 +370,8 @@ ApiResult JellyfinApi::image(const Session& session, const ImageRef& image, int 
     result.error = kApiSession;
     return result;
   }
-  HttpRequest q = request("/Items/" + image.item + (image.kind == kImageBackdrop ? "/Images/Backdrop/0" : "/Images/Primary") +
+  static const char* const sources[] = {"/Images/Primary", "/Images/Backdrop/0", "/Images/Thumb"};
+  HttpRequest q = request("/Items/" + image.item + sources[image.source] +
                               format("?fillWidth=%d&fillHeight=%d&quality=85&format=Jpg&tag=", width, height) + image.tag,
                           session.token);
   q.max_response = 1024 * 1024;

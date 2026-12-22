@@ -90,6 +90,7 @@ class Browser {
   void draw_details(DrawList* l);
   void draw_status(DrawList* l, float x, float y);  // loading, error, nothing
   void draw_error(DrawList* l);
+  void draw_caption(DrawList* l, const MediaItem& i, float x, float y, float w, bool focused);
   void draw_backdrop(DrawList* l, const MediaItem& i, float width, float alpha);
   void draw_card(DrawList* l, const MediaItem* i, float x, float y, float w, float h, bool focused);
   void draw_marks(DrawList* l, const MediaItem& i, float x, float y, float w, float h);

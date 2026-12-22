@@ -6,12 +6,16 @@
 
 enum ImageKind { kImagePoster, kImageStill, kImageLarge, kImageBackdrop, kImageKinds };
 
+enum ImageOrigin { kSourcePrimary, kSourceBackdrop, kSourceThumb };
+
 struct ImageRef {
   std::string item, tag;  // the tag changes with the image: a cached file never gets old
   ImageKind kind = kImagePoster;
+  ImageOrigin source = kSourcePrimary;
   ImageRef() {}
-  ImageRef(const std::string& i, const std::string& t, ImageKind k = kImagePoster) : item(i), tag(t), kind(k) {}
-  ImageRef as(ImageKind k) const { return ImageRef(item, tag, k); }  // same picture, another size
+  ImageRef(const std::string& i, const std::string& t, ImageKind k = kImagePoster, ImageOrigin s = kSourcePrimary)
+      : item(i), tag(t), kind(k), source(s) {}
+  ImageRef as(ImageKind k) const { return ImageRef(item, tag, k, source); }  // same picture, another size
   bool valid() const { return !item.empty() && !tag.empty(); }
   bool operator==(const ImageRef& o) const { return kind == o.kind && item == o.item && tag == o.tag; }
 };
@@ -29,6 +33,7 @@ struct MediaItem {
   bool played = false;
   int unplayed = 0;                    // episodes left, of a series or a season
   ImageRef poster, still, backdrop;    // an episode's poster is the one of its series
+  ImageRef wide;                       // 16:9, for the home page; may be missing
   // Only in the answer to details(), except the first one, which episodes have too.
   std::string overview;
   std::string rating, age, genres, video, audio;

@@ -1,0 +1,3 @@
+*
+!scripts/versions.env
+!scripts/fetch-toolchain.sh

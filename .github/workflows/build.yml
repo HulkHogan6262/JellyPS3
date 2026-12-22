@@ -1,0 +1,44 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Same environment as a local container build: see Containerfile.
+      - run: docker build -t jellyps3-build -f Containerfile .
+      - run: docker run --rm -v "$PWD:/src" jellyps3-build make -j4 test
+      - run: docker run --rm -v "$PWD:/src" jellyps3-build make -j4 pkg build/ps3/tests.self
+      # The tests that need RPCS3 are not run here: it requires the PS3 firmware.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JellyPS3
+          path: |
+            build/*.pkg
+            build/*.sha256
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: JellyPS3
+      - name: The tag must match the version in the Makefile
+        run: test -f "JellyPS3-$GITHUB_REF_NAME.pkg"
+      - run: sha256sum -c ./*.sha256
+      - run: gh release create "$GITHUB_REF_NAME" ./*.pkg ./*.sha256 --draft --title "JellyPS3 $GITHUB_REF_NAME" --notes-file CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}

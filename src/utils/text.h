@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <string>
+
+std::string clock_text(uint32_t seconds);  // "1:02:03", "2:03"
 #include <vector>
 
 // Reads one code point and advances *s. Malformed input yields U+FFFD and

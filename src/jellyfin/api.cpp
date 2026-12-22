@@ -375,7 +375,7 @@ ApiResult JellyfinApi::image(const Session& session, const ImageRef& image, int 
   return result;
 }
 
-ApiResult JellyfinApi::stream(const Session& session, const std::string& item, const std::string& play_id,
+ApiResult JellyfinApi::stream(const Session& session, const std::string& item, const std::string& play_id, uint32_t start_ms,
                               bool (*sink)(void*, const char*, size_t), void* arg) {
   ApiResult result;
   if (session.server != server_ || !plain_token(item) || !plain_token(play_id)) {
@@ -390,7 +390,8 @@ ApiResult JellyfinApi::stream(const Session& session, const std::string& item, c
                           "&playSessionId=" + play_id +
                           "&videoCodec=h264&profile=high&level=41&maxRefFrames=4&maxVideoBitDepth=8"
                           "&maxWidth=1920&maxHeight=1080&maxFramerate=30&videoBitRate=10000000&deInterlace=true"
-                          "&audioCodec=aac&audioBitRate=384000&maxAudioChannels=6&audioSampleRate=48000&context=Streaming",
+                          "&audioCodec=aac&audioBitRate=384000&maxAudioChannels=6&audioSampleRate=48000&context=Streaming" +
+                          (start_ms ? format("&copyTimestamps=true&startTimeTicks=%u0000", unsigned(start_ms)) : std::string()),
                           session.token);
   q.sink = sink;
   q.sink_arg = arg;
@@ -407,6 +408,27 @@ void JellyfinApi::stop_stream(const Session& session, const std::string& play_id
   q.connect_timeout_ms = q.timeout_ms = 3000;
   HttpResponse r;
   send(q, &r);
+}
+
+ApiResult JellyfinApi::report(const Session& session, Report what, const std::string& item, const std::string& play_id,
+                              uint32_t position_ms, bool paused) {
+  ApiResult result;
+  if (session.server != server_ || !plain_token(item) || !plain_token(play_id)) {
+    result.error = kApiSession;
+    return result;
+  }
+  static const char* const paths[] = {"/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped"};
+  HttpRequest q = request(paths[what], session.token);
+  q.method = "POST";
+  q.content_type = "application/json";
+  q.body = "{\"ItemId\":\"" + item + "\",\"MediaSourceId\":\"" + item + "\",\"PlaySessionId\":\"" + play_id +
+           format("\",\"PositionTicks\":%u0000,\"CanSeek\":true,\"PlayMethod\":\"Transcode\",\"IsPaused\":", unsigned(position_ms)) +
+           (paused ? "true}" : "false}");
+  if (what == kStopped) q.cancel = nullptr;  // it follows a cancelled stream
+  // The film is not received meanwhile: never longer than its reserve.
+  q.connect_timeout_ms = q.timeout_ms = 3000;
+  HttpResponse r;
+  return send(q, &r);
 }
 
 ApiResult JellyfinApi::measure_speed(const Session& session, uint32_t bytes, float* mb_per_s) {

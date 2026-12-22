@@ -19,18 +19,23 @@ class Player : private TsSink {
   ~Player() { stop(); }
   // `memory` receives the pictures; it must stay valid until stop().
   bool start(const std::string& path, int level, int loops, void* memory, size_t size);
-  // Same, from a stream being received. `stream` must be cancelled before stop().
-  bool start(ByteQueue* stream, int level, void* memory, size_t size);
+  // Same, from a stream being received, whose time stamps are those of the film plus `delay`
+  // (90 kHz). What comes before `from_ms` is not shown. `stream` must be cancelled before stop().
+  bool start(ByteQueue* stream, int level, void* memory, size_t size, uint32_t from_ms = 0, uint32_t delay = 0);
   void stop();
   bool active() const { return started_; }
   bool finished(uint64_t now_us) const;  // everything was shown, or an error happened
   // Once per screen refresh. False while there is no picture to show.
   bool frame(uint64_t now_us, FrameQueue::Frame* out);
 
+  void pause(bool on, uint64_t now_us);
+  bool paused() const { return paused_; }
+  bool position(uint64_t now_us, uint32_t* ms) const;  // in the film; false before the first picture
+
   uint32_t error() const { return error_; }
   int shown() const { return queue_.shown(); }
   int dropped() const { return queue_.dropped(); }
-  bool waiting() const { return !clock_running_; }  // filling up, at the start or after a slow moment
+  bool waiting() const { return !clock_running_ && !paused_; }  // filling up, at the start or after a slow moment
   int waits() const { return waits_; }              // how often that happened during the playback
   bool has_sound() const { return sound_; }
   int sound_gaps() const { return audio_.underruns(); }
@@ -57,9 +62,11 @@ class Player : private TsSink {
   bool started_ = false;
   std::atomic<bool> cancel_{false}, decoded_{false}, sound_{false};
   std::atomic<uint32_t> error_{0};
+  uint32_t from_ms_ = 0, delay_ = 0;
+  std::atomic<int32_t> base_ms_{0};  // what separates our time scale from the film's
 
   // Main thread.
-  bool clock_running_ = false, clock_set_ = false;
+  bool clock_running_ = false, clock_set_ = false, paused_ = false;
   int waits_ = 0;
   uint64_t full_us_ = 0;
   uint64_t clock_us_ = 0, clock_pts_ = 0;
@@ -73,6 +80,7 @@ class Player : private TsSink {
   Limiter limiter_;
   platform::Thread video_thread_;
   bool have_first_ = false;
+  uint64_t sound_from_ = 0;
   uint64_t first_pts_ = 0, offset_ = 0, end_ = 0;
   std::atomic<uint32_t> last_ms_{0};  // end of the stream, once decoded_
 };

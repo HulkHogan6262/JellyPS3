@@ -97,3 +97,8 @@ std::string format_bytes(uint64_t bytes, bool french) {
   }
   return s;
 }
+
+std::string clock_text(uint32_t s) {
+  const unsigned h = s / 3600, m = s / 60 % 60;
+  return h ? format("%u:%02u:%02u", h, m, unsigned(s % 60)) : format("%u:%02u", m, unsigned(s % 60));
+}

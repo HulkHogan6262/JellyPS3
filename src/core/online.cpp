@@ -15,6 +15,7 @@ const char kHomeFile[] = "cache/metadata/home.json";
 const size_t kMaxHome = 8 * 1024 * 1024;
 const uint32_t kPollMs = 2000;
 const int kMaxPollErrors = 5;
+const uint64_t kReportUs = 10000000;
 }  // namespace
 
 Online::Online() : client_(nullptr), cancel_(false), stopping_(false) {}
@@ -68,6 +69,8 @@ void Online::job_start(void* self) {
 void Online::job_stop(void* self) {
   Online* o = static_cast<Online*>(self);
   if (!o->client_) return;
+  delete o->reporter_;
+  o->reporter_ = nullptr;
   delete o->client_;
   o->client_ = nullptr;
   platform::net_stop();
@@ -120,14 +123,34 @@ void Online::give(MediaPage* page) {
   std::swap(pages_.back(), *page);
 }
 
-bool Online::play(const std::string& item, ByteQueue* out) {
+bool Online::play(const std::string& item, ByteQueue* out, uint32_t start_ms, bool again) {
   {
     platform::Lock lock(mutex_);
     if (state_.activity != kActNone || !session_.valid()) return false;
     item_ = item;
     stream_ = out;
+    start_ms_ = start_ms;
+    again_ = again;
   }
+  position_ms_ = start_ms;
+  paused_ = showing_ = again_next_ = false;
   return begin(kActPlay);
+}
+
+void Online::progress(uint32_t ms, bool paused) {
+  position_ms_ = ms;
+  paused_ = paused;
+  showing_ = true;
+}
+
+void Online::stop_playing(bool again) {
+  again_next_ = again;
+  cancel_ = true;
+  if (again) return;
+  // Stopped between two places: run_play() is over, or past the point where it tells the server.
+  // Not an activity, which would be refused while that one ends.
+  stopped_ms_ = position_ms_.load();
+  queue_.push(job_stopped, this);
 }
 
 bool Online::sign_in(const std::string& user, std::string password) {
@@ -471,35 +494,84 @@ void Online::run_home(JellyfinApi* api, const Session& s) {
   finish(r);
 }
 
-bool Online::on_stream(void* self, const char* data, size_t size) {
-  return static_cast<Online*>(self)->stream_->write(data, size);
+void Online::report(int what, uint32_t position_ms) {
+  if (!reporter_) {
+    reporter_ = new HttpClient;
+    reporter_->init(std::string(platform::resource_dir()) + "cacert.pem", data_path("config/ca.pem"));
+  }
+  JellyfinApi api(reporter_, playing_.session.server, device_id_, &cancel_);
+  playing_.paused = paused_;
+  playing_.last_us = platform::time_us();
+  const ApiResult r = api.report(playing_.session, JellyfinApi::Report(what), playing_.item, playing_.id, position_ms, playing_.paused);
+  if (!r.ok() && !cancel_) LOGW("the server was not told where the playback is");
+}
+
+void Online::report_if_due() {
+  if (!showing_ || cancel_) return;
+  if (!playing_.told) {
+    playing_.told = true;
+    report(JellyfinApi::kStarted, position_ms_);
+  } else if (playing_.paused != paused_ || platform::time_us() - playing_.last_us > kReportUs) {
+    report(JellyfinApi::kProgress, position_ms_);
+  }
 }
 
 void Online::run_play(JellyfinApi* api) {
-  Session s;
-  std::string item;
+  Playing p;
+  uint32_t start;
   {
     platform::Lock lock(mutex_);
-    s = session_;
-    item = item_;
+    p.session = session_;
+    p.item = item_;
+    p.told = again_ && playing_.told;
+    start = start_ms_;
   }
   uint8_t id[16];
   ApiResult r;
   bool stopped = false;  // read before end(): the player cancels too once it has nothing left
-  std::string play_id;
   if (platform::random_bytes(id, sizeof id)) {
-    for (size_t i = 0; i < sizeof id; i++) play_id += format("%02x", unsigned(id[i]));
-    r = api->stream(s, item, play_id, on_stream, this);
+    for (size_t i = 0; i < sizeof id; i++) p.id += format("%02x", unsigned(id[i]));
+    playing_ = p;
+    r = api->stream(p.session, p.item, p.id, start, on_stream, this);
     stopped = cancel_;
     LOGI("stream: error %d, http %d, status %d", int(r.error), int(r.http), r.status);
   } else {
     r.error = kApiServer;
   }
   stream_->end();
+  // Received entirely, or cut, but what was received is still being watched.
+  while ((r.ok() || playing_.received) && !cancel_) {
+    report_if_due();
+    platform::sleep_us(50000);
+  }
   // The server would go on converting for a while otherwise.
-  if (r.http != kHttpConnect && r.http != kHttpDns && !play_id.empty()) api->stop_stream(s, play_id);
+  if (r.http != kHttpConnect && r.http != kHttpDns && !p.id.empty()) api->stop_stream(p.session, p.id);
+  if ((playing_.told || showing_) && !again_next_ && !p.id.empty() && (r.ok() || stopped)) {
+    report(JellyfinApi::kStopped, position_ms_);
+    playing_.told = false;
+  }
   if (stopped) r = ApiResult();  // the user stopped: not an error
   finish(r);
+}
+
+void Online::job_stopped(void* self) {
+  Online* o = static_cast<Online*>(self);
+  // Not position_ms_: another film may have been chosen since.
+  if (o->playing_.told && o->client_) o->report(JellyfinApi::kStopped, o->stopped_ms_);
+  o->playing_ = Playing();
+}
+
+bool Online::on_stream(void* self, const char* data, size_t size) {
+  Online* o = static_cast<Online*>(self);
+  o->playing_.received = true;
+  while (size && !o->stream_->cancelled()) {
+    const size_t n = o->stream_->write_some(data, size);
+    data += n;
+    size -= n;
+    if (size && !n) platform::sleep_us(10000);
+    o->report_if_due();
+  }
+  return !o->stream_->cancelled();
 }
 
 ImageResult Online::fetch_image(const ImageRef& image, int width, int height, std::string* out) {

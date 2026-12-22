@@ -97,6 +97,10 @@ class App {
   void draw_pad(DrawList* l);
   void update_settings(uint32_t hit, uint32_t nav);
   void try_play();
+  void update_film(uint32_t hit, uint32_t nav);
+  void play_from(uint32_t ms);  // the film being watched
+  void leave_film();
+  void draw_film(DrawList* l);
   std::string playback_error() const;
   void end_playback();
 
@@ -123,10 +127,20 @@ class App {
   ByteQueue stream_;  // outlives the player and the network thread
   Player player_;
   bool streaming_ = false;   // the playback comes from the server
-  uint64_t played_since_ = 0;
-  std::string played_name_;
   Browser browser_;
   bool settings_ = false;     // the tabs are on screen, not the server's content
+  // The film being watched, from the choice to the return to its page, whatever is loading.
+  struct Film {
+    std::string id, name;
+    uint32_t length_ms = 0, position_ms = 0, start_ms = 0;
+    bool again = false;         // the server knows of this playback already
+    bool seeking = false;       // the user is choosing a place
+    uint32_t target_ms = 0;
+    uint64_t seek_at = 0;       // when to go there
+    uint64_t shown_until = 0;   // the bar at the bottom
+    int retries = 0;
+  } film_;
+  bool watching_ = false;
   bool want_play_ = false;    // as soon as the network is free
   bool show_error_ = false;   // of the last playback, until the user moves
   bool picture_ = false, played_ = false;  // a picture is on screen; a playback has ended

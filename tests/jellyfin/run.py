@@ -5,7 +5,7 @@
 
 The server listens on 127.0.0.1 only and is destroyed afterwards. Its address is
 written to DATA_DIR/tmp/api-test.cfg. With JELLYPS3_APP=1, the application's settings
-are prepared too; with JELLYPS3_APP=session it starts signed in. A series of two seasons (3 + 1 episodes), and three generated films of 20 s: "Direct"
+are prepared too; with JELLYPS3_APP=session it starts signed in. A series of two seasons (3 + 1 episodes), and four generated films, "Long" (7 min, small) to resume and three of 20 s: "Direct"
 (H.264, AAC at a low rate, which reaches the player long after the pictures) can be sent as it is, "Convert" (HEVC 10 bits, E-AC3 5.1) cannot, and "Short" has sound for its first 5 s only.
 Accounts: tester / "pass \\"é word", and nopass without a password.
 """
@@ -36,16 +36,19 @@ try:
     source = ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=24,drawbox=x=iw/3:y=ih/3:w=iw/3:"
               "h=ih/3:color=white:t=fill:enable='lt(mod(t,1),0.08)'", "-f", "lavfi", "-i",
               "sine=frequency=440:beep_factor=4:sample_rate=48000", "-t", "20"]
+    small = [a.replace("1920x1080", "640x360") for a in source]
     films = {"Direct": ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-level", "4.1",
                         "-refs", "4", "-b:v", "8M", "-c:a", "aac", "-ac", "2", "-b:a", "64k"],
              "Short": ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-level", "4.1",
                        "-refs", "4", "-b:v", "4M", "-af", "atrim=end=5", "-c:a", "aac", "-ac", "2"],
              "Convert": ["-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-preset", "ultrafast", "-b:v", "6M",
-                         "-c:a", "eac3", "-ac", "6"]}
+                         "-c:a", "eac3", "-ac", "6"],
+             "Long": ["-t", "420", "-vf", "scale=640:360", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast",
+                      "-b:v", "300k", "-c:a", "aac", "-ac", "2", "-b:a", "64k"]}
     encoders = []
     for name, options in films.items():
         podman("exec", box, "mkdir", "-p", f"/media/films/{name} (2001)")
-        encoders.append(subprocess.Popen(["podman", "exec", box, "/usr/lib/jellyfin-ffmpeg/ffmpeg", *source, *options,
+        encoders.append(subprocess.Popen(["podman", "exec", box, "/usr/lib/jellyfin-ffmpeg/ffmpeg", *(small if name == "Long" else source), *options,
                                           f"/media/films/{name} (2001)/{name} (2001).mkv"], stderr=subprocess.DEVNULL))
     base = "http://" + podman("port", box, "8096").splitlines()[0]
 
@@ -120,7 +123,7 @@ try:
             text = f"server={base}\ntoken={admin}\nuser_id={me['Id']}\nuser_name=tester\n".encode()
             (data / "config/session.cfg").write_bytes(text + b"#crc=%08x\n" % zlib.crc32(text))
         # Something to resume, on the home page.
-        for film, percent in (("Direct", 40), ("Convert", 75)):
+        for film, percent in (("Long", 40), ("Direct", 40), ("Convert", 75)):
             item = next(f for f in found if f["Name"].startswith(film))
             call("POST", f"/UserItems/{item['Id']}/UserData?userId={me['Id']}",
                  {"PlaybackPositionTicks": item["RunTimeTicks"] * percent // 100, "PlayedPercentage": percent}, admin)

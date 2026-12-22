@@ -10,16 +10,18 @@ void ByteQueue::reset() {
   cancelled_ = ended_ = false;
 }
 
+size_t ByteQueue::write_some(const char* data, size_t size) {
+  platform::Lock lock(mutex_);
+  const size_t tail = (head_ + count_) % kCapacity;
+  const size_t n = std::min(size, std::min(kCapacity - count_, kCapacity - tail));
+  memcpy(ring_.data() + tail, data, n);
+  count_ += n;
+  return n;
+}
+
 bool ByteQueue::write(const char* data, size_t size) {
   while (size && !cancelled_) {
-    size_t n;
-    {
-      platform::Lock lock(mutex_);
-      const size_t tail = (head_ + count_) % kCapacity;
-      n = std::min(size, std::min(kCapacity - count_, kCapacity - tail));
-      memcpy(ring_.data() + tail, data, n);
-      count_ += n;
-    }
+    const size_t n = write_some(data, size);
     data += n;
     size -= n;
     if (size && !n) platform::sleep_us(10000);

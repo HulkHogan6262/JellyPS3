@@ -5,17 +5,17 @@
 **Bring Jellyfin to your PlayStation 3.** An unofficial, open source, native Jellyfin client for
 PS3 consoles with CFW or HEN, built only with free tools (PSL1GHT).
 
-> **Early development: it browses the films and series of a Jellyfin server and plays them, without
-> pause or seeking. Playback from a server is confirmed on a HEN console.**
-> Version 0.2.0 is confirmed on one PS3 with HEN. So is sign-in (0.3.1). CFW is not tested yet.
+> **Early development: it browses the films and series of a Jellyfin server and plays them.
+> Version 0.9.0 is confirmed on one PS3 with HEN; pause, seeking and resuming (0.9.1) only in the
+> RPCS3 emulator so far. CFW is not tested yet.**
 
 ## Status
 
 | | |
 |---|---|
 | **Works** | PKG with XMB icon and background, RSX interface at 60 FPS, controller, English and French, settings kept between launches, storage self-check, rotating log, HTTPS with TLS 1.2 and 1.3 and full certificate checks, server address entry and check, sign-in by password or Quick Connect, session kept between launches, speed measurement |
-| **Started** | Video: H.264 decoding by the console, 720p and 1080p, 117 and 64 pictures per second on a HEN console. A built-in 1080p clip plays without a dropped picture; its AAC sound is in step and without gaps. Films and episodes play from the server, which converts what the console cannot decode. Interface: home page, libraries, series by season, page of a film, search, posters kept on the disk (RPCS3 only so far) |
-| **Not started** | Pause and seeking, resuming, choice of tracks, subtitles, remote control |
+| **Started** | Video: H.264 decoding by the console, 720p and 1080p, 117 and 64 pictures per second on a HEN console. A built-in 1080p clip plays without a dropped picture; its AAC sound is in step and without gaps. Films and episodes play from the server, which converts what the console cannot decode. Interface: home page, libraries, series by season, page of a film, search, posters kept on the disk. RPCS3 only so far: pause, seeking, resuming, position shared with the other Jellyfin clients |
+| **Not started** | Choice of tracks, subtitles, remote control |
 | **Not possible** | IPv6 with the current SDK; local decoding of HEVC, VP9, AV1 and HDR (the server will transcode) |
 
 ## Documentation
@@ -32,9 +32,9 @@ PS3 consoles with CFW or HEN, built only with free tools (PSL1GHT).
 2. **Modern network**: HTTP, TLS 1.2 and 1.3, certificates (done, confirmed on a HEN console)
 3. Sign-in, Quick Connect, sessions (done, confirmed on a HEN console)
 4. Playback proof of concept: H.264 with AAC, from the server (done, confirmed on a HEN console)
-5. Persistent image and metadata cache (done, in RPCS3; not confirmed on a console)
-6. Interface: home, libraries, series, film page, search (done, in RPCS3; not confirmed on a console)
-7. Player integration, progress, tracks, subtitles
+5. Persistent image and metadata cache (done, confirmed on a HEN console)
+6. Interface: home, libraries, series, film page, search (done, confirmed on a HEN console)
+7. Player integration: pause, seeking, resuming, progress (done, in RPCS3; not confirmed on a console); tracks and subtitles (to do)
 8. Optimisation and first alpha
 
 ## Licence

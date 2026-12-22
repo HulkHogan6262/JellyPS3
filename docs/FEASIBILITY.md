@@ -167,7 +167,7 @@ Version 0.8.0, no details reported (21 and 22 now apply to the home page and the
 23. Storage tab: the size of the cache; left and right change its limit; Square empties it.
 24. Start a film while posters are still arriving: no delay, no cut.
 
-Version 0.9.0, not done yet:
+Version 0.9.0, reported as perfect and quick to load on the HEN console, without details by item:
 
 25. Home page: libraries, "Continue watching", recent additions. Moving is fluid; note anything slow.
     After a restart it shows at once.
@@ -179,3 +179,13 @@ Version 0.9.0, not done yet:
 31. On a 1080p television: texts and posters are sharp, nothing touches the edges.
 32. During a film: no thin horizontal streaks around what moves. One was seen in RPCS3, in about one
     capture out of ten; stale pages of its texture cache are the likely cause, the player being unchanged.
+
+Version 0.9.1, not done yet:
+
+33. During a film, Cross: picture and sound stop at once; Cross again: both go on in step.
+34. Right a few times, then R1: the bar moves, the film follows. Note how long it takes to start again,
+    with an H.264 film and with a HEVC one.
+35. Circle in the middle, then the page of the film: "Resume at" the right place, here and in another
+    Jellyfin client. Square plays from the start.
+36. A pause of more than five minutes, then Cross: the film goes on, if need be after a short wait.
+37. A film watched to its end is marked as watched and leaves "Continue watching".

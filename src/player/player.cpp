@@ -12,14 +12,17 @@ const uint64_t kMargin = 90000;       // sound may start a little before the fir
 bool Player::start(const std::string& path, int level, int loops, void* memory, size_t size) {
   stop();
   path_ = path;
+  from_ms_ = delay_ = 0;
   loops_ = loops;
   stream_ = nullptr;
   return begin(level, memory, size);
 }
 
-bool Player::start(ByteQueue* stream, int level, void* memory, size_t size) {
+bool Player::start(ByteQueue* stream, int level, void* memory, size_t size, uint32_t from_ms, uint32_t delay) {
   stop();
   stream_ = stream;
+  from_ms_ = from_ms;
+  delay_ = delay;
   return begin(level, memory, size);
 }
 
@@ -33,7 +36,9 @@ bool Player::begin(int level, void* memory, size_t size) {
   output_.reset(AudioOutput::create());
   cancel_ = decoded_ = sound_ = false;
   error_ = 0;
-  clock_running_ = clock_set_ = have_first_ = false;
+  clock_running_ = clock_set_ = have_first_ = paused_ = false;
+  sound_from_ = 0;
+  base_ms_ = 0;
   clock_pts_ = clock_us_ = full_us_ = 0;
   waits_ = 0;
   offset_ = end_ = 0;
@@ -115,6 +120,13 @@ uint64_t Player::time(uint64_t pts) {
   if (!have_first_) {  // streams rarely start at 0
     have_first_ = true;
     first_pts_ = pts;
+    const int64_t base = int64_t(pts) - int64_t(kMargin) - int64_t(delay_);
+    base_ms_ = int32_t(base / 90);
+    const int64_t from = int64_t(from_ms_) * 90 - base;
+    if (from_ms_ && from > int64_t(kMargin)) {
+      sound_from_ = uint64_t(from);
+      queue_.skip_until(uint64_t(from));
+    }
   }
   return pts + kMargin > first_pts_ ? pts + kMargin - first_pts_ + offset_ : offset_;
 }
@@ -122,7 +134,7 @@ uint64_t Player::time(uint64_t pts) {
 bool Player::on_audio(std::string* data, uint64_t pts) {
   if (cancel_) return false;
   const uint64_t t = time(pts);
-  if (!audio_open_) return true;
+  if (!audio_open_ || t + kMargin / 10 < sound_from_) return true;
   samples_.clear();
   audio_decoder_.decode(reinterpret_cast<const uint8_t*>(data->data()), data->size(), &samples_);
   if (samples_.empty()) return true;
@@ -146,7 +158,9 @@ bool Player::ready(uint64_t now) {
   if (decoded_) return true;
   // Pictures are ready before their sound is even read: wait for it, or for proof that there is none.
   const bool sound = (sound_ && !audio_.low()) || units_.full() || units_.ended();
-  if (!(queue_.filled() && sound) && !audio_.full()) return false;
+  // Full of sound: reading stops there, so no more pictures than the units left will come.
+  const bool most = audio_.full() && (queue_.filled() || units_.empty());
+  if (!(queue_.filled() && sound) && !most) return false;
   if (!stream_ || stream_->ended() || stream_->size() >= kReserve) return true;
   if (!full_us_) full_us_ = now;
   return now - full_us_ > kPatienceUs;
@@ -163,7 +177,7 @@ bool Player::frame(uint64_t now_us, FrameQueue::Frame* out) {
     waits_++;
     LOGW("player: waiting for the network");
   }
-  if (!clock_running_ && ready(now_us) && (clock_set_ || queue_.first_pts(&clock_pts_) || audio_.full())) {
+  if (!clock_running_ && !paused_ && ready(now_us) && (clock_set_ || queue_.first_pts(&clock_pts_) || audio_.full())) {
     clock_us_ = now_us;
     clock_running_ = clock_set_ = true;
     audio_.play();
@@ -179,8 +193,26 @@ uint64_t Player::clock(uint64_t now_us) const {
   return clock_pts_ + (now_us - clock_us_) * 9 / 100;
 }
 
+void Player::pause(bool on, uint64_t now_us) {
+  if (on == paused_ || !started_) return;
+  if (on && clock_running_) {
+    clock_pts_ = clock(now_us);
+    clock_running_ = false;
+    audio_.pause();
+  }
+  paused_ = on;
+}
+
+bool Player::position(uint64_t now_us, uint32_t* ms) const {
+  if (!started_ || !clock_set_ || !queue_.shown()) return false;
+  const int64_t t = int64_t((clock_running_ ? clock(now_us) : clock_pts_) / 90) + base_ms_;
+  *ms = t > 0 ? uint32_t(t) : 0;
+  return true;
+}
+
 bool Player::finished(uint64_t now_us) const {
   if (!started_ || error_) return true;
+  if (paused_) return false;
   if (!decoded_ || !queue_.empty()) return false;
   return !clock_set_ || clock(now_us) >= uint64_t(last_ms_) * 90;
 }

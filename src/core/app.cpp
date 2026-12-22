@@ -15,6 +15,9 @@ const char kSettings[] = "config/settings.cfg";
 const int kCacheSizes[] = {256, 512, 1024, 2048, 4096};  // MB
 const int kCacheDefault = 1024;
 
+const uint64_t kBarUs = 4000000;        // the bar over a film stays that long
+const uint64_t kSeekDelayUs = 700000;  // after the last press
+
 const StringId kTabNames[App::kTabCount] = {kStrTabSystem, kStrTabNetwork, kStrTabAccount, kStrTabStorage, kStrTabVideo,
                                                  kStrTabPad};
 const StringId kHttpErrors[] = {kStrOk, kStrErrRequest, kStrErrInsecure, kStrErrDns, kStrErrConnect,
@@ -198,6 +201,11 @@ void App::set_language(Language lang) {
 void App::update(const PadState& pad, uint64_t now) {
   input_.update(pad, now);
   now_ = now;
+  if (watching_) {
+    net_ = online_.state();
+    update_film(input_.pressed(), input_.navigated());
+    return;
+  }
   if (player_.active()) {
     if ((input_.pressed() & kCircle) || player_.finished(now)) {
       played_ = true;
@@ -215,13 +223,17 @@ void App::update(const PadState& pad, uint64_t now) {
   }
   if (settings_) {
     update_settings(hit, nav);
-  } else if (want_play_) {
-    try_play();
   } else {
     switch (browser_.update(hit, nav, net_, &online_)) {
       case Browser::kPlay:
         if (!display_.picture_memory) break;
-        want_play_ = true;
+        film_ = Film();
+        film_.id = browser_.play_id();
+        film_.name = browser_.play_name();
+        film_.length_ms = browser_.play_length() * 1000;
+        film_.start_ms = film_.position_ms = browser_.play_start() * 1000;
+        film_.shown_until = now + kBarUs;
+        watching_ = want_play_ = true;
         if (net_.activity != kActNone) online_.cancel();
         try_play();
         break;
@@ -570,18 +582,85 @@ void App::draw_pad(DrawList* l) {
 }
 
 void App::try_play() {
-  if (net_.activity != kActNone) return;  // what was loading is being cancelled
+  if (net_.activity != kActNone) return;  // what was running is being cancelled
   stream_.reset();
-  if (!online_.play(browser_.play_id(), &stream_)) return;
+  if (!online_.play(film_.id, &stream_, film_.start_ms, film_.again)) return;
   want_play_ = false;
   // Level 4.1 is the most stream() asks for.
-  streaming_ = player_.start(&stream_, 41, display_.picture_memory, display_.picture_memory_size);
-  played_since_ = now_;
+  streaming_ = player_.start(&stream_, 41, display_.picture_memory, display_.picture_memory_size, film_.start_ms,
+                             JellyfinApi::kStreamDelay);
   show_error_ = true;
-  played_name_ = browser_.play_name();
-  if (!streaming_) {
-    stream_.cancel();
-    online_.cancel();
+  if (!streaming_) leave_film();
+}
+
+// The server starts its stream elsewhere: everything begins again but the film.
+void App::play_from(uint32_t ms) {
+  stream_.cancel();
+  online_.stop_playing(true);
+  player_.stop();
+  streaming_ = picture_ = film_.seeking = false;
+  film_.start_ms = film_.position_ms = ms;
+  film_.again = true;
+  want_play_ = true;
+}
+
+void App::leave_film() {
+  if (!watching_) return;
+  watching_ = want_play_ = false;
+  played_ = true;
+  // In this order: the player and the network thread may both be waiting on the stream.
+  stream_.cancel();
+  online_.stop_playing(false);
+  player_.stop();
+  streaming_ = picture_ = false;
+  browser_.watched(film_.position_ms / 1000);
+}
+
+void App::update_film(uint32_t hit, uint32_t nav) {
+  if ((hit & kCircle) || !net_.signed_in) {
+    leave_film();
+    return;
+  }
+  if (player_.active() && player_.position(now_, &film_.position_ms)) {
+    if (film_.length_ms) film_.position_ms = std::min(film_.position_ms, film_.length_ms);
+    online_.progress(film_.position_ms, player_.paused());
+    if (film_.position_ms > film_.start_ms + 60000) film_.retries = 0;
+  }
+  if (hit) film_.shown_until = now_ + kBarUs;
+
+  static const struct { uint32_t button; int seconds; } moves[] = {{kLeft, -10}, {kRight, 10}, {kL1, -60}, {kR1, 60}, {kL2, -300}, {kR2, 300}};
+  for (const auto& m : moves) {
+    if (!(nav & m.button) || !film_.length_ms) continue;
+    // Presses add up, and the film moves once they stop.
+    const int64_t from = film_.seeking ? film_.target_ms : film_.position_ms;
+    const int64_t last = film_.length_ms > 5000 ? film_.length_ms - 5000 : 0;
+    film_.target_ms = uint32_t(std::max<int64_t>(0, std::min(from + m.seconds * 1000, last)));
+    film_.seeking = true;
+    film_.seek_at = now_ + kSeekDelayUs;
+  }
+  if (film_.seeking && (now_ >= film_.seek_at || (hit & (kCross | kStart)))) {
+    play_from(film_.target_ms);
+    film_.shown_until = now_ + kBarUs;
+  } else if ((hit & (kCross | kStart)) && player_.active()) {
+    player_.pause(!player_.paused(), now_);
+  }
+
+  if (want_play_) {
+    try_play();
+  } else if (player_.finished(now_)) {
+    const bool cut = film_.length_ms && film_.position_ms + 15000 < film_.length_ms;
+    if (cut && player_.shown() && !player_.error() && film_.retries < 3) {
+      // A long pause or a failure of the network closed the connection.
+      film_.retries++;
+      LOGW("the film was cut: starting again from there");
+      play_from(film_.position_ms);
+    } else {
+      if (!cut && film_.length_ms && player_.shown()) {
+        film_.position_ms = film_.length_ms;
+        online_.progress(film_.position_ms, false);
+      }
+      leave_film();
+    }
   }
 }
 
@@ -593,11 +672,12 @@ std::string App::playback_error() const {
 }
 
 void App::end_playback() {
-  // In this order: the player and the network thread may both be waiting on the stream.
-  stream_.cancel();
-  if (streaming_) online_.cancel();
+  if (watching_) {
+    leave_film();
+    return;
+  }
   player_.stop();
-  streaming_ = picture_ = false;
+  picture_ = false;
 }
 
 std::string App::play_counts() const {
@@ -618,14 +698,44 @@ void App::draw(DrawList* l) {
   images_.end_frame();
 }
 
+void App::draw_film(DrawList* l) {
+  const bool loading = want_play_ || player_.waiting(), paused = player_.active() && player_.paused();
+  if (!loading && !paused && !film_.seeking && now_ >= film_.shown_until) return;
+  if (!picture_) draw_background(l);
+  l->gradient_v(0, 470, kLayoutW, kLayoutH - 470, rgb(0x080B18, 0), rgb(0x080B18, 0.95f));
+  const float y = 590, w = kLayoutW - 2 * kMarginX;
+  const std::string state = film_.seeking ? "" : loading ? t(kStrPlayWait) : "";
+  l->text(kFontTitle, kMarginX, 530, l->fit(kFontTitle, film_.name, w - 260), kText);
+  if (!state.empty()) l->text(kFontBody, kLayoutW - kMarginX, 538, state, kMuted, kAlignRight);
+  if (paused) {
+    l->round_rect(kLayoutW / 2 - 46, 300, 32, 110, 8, rgb(0xF4F2FF, 0.9f));
+    l->round_rect(kLayoutW / 2 + 14, 300, 32, 110, 8, rgb(0xF4F2FF, 0.9f));
+  }
+  const uint32_t at = film_.seeking ? film_.target_ms : film_.position_ms;
+  l->round_rect(kMarginX, y, w, 8, 4, rgb(0xF4F2FF, 0.25f));
+  if (film_.length_ms) {
+    const float done = w * std::min(1.0f, float(at) / film_.length_ms);
+    if (done > 8) l->round_rect(kMarginX, y, done, 8, 4, kViolet);
+    l->disc(kMarginX + done, y + 4, film_.seeking ? 13 : 9, kText);
+  }
+  l->text(kFontBody, kMarginX, y + 14, clock_text(at / 1000), film_.seeking ? kText : kMuted);
+  if (film_.length_ms) l->text(kFontBody, kLayoutW - kMarginX, y + 14, clock_text(film_.length_ms / 1000), kMuted, kAlignRight);
+  const Hint hints[] = {{t(kStrBtnCross), t(paused ? kStrHintPlay : kStrHintPause), true},
+                        {t(kStrBtnArrows), "10 s", film_.length_ms != 0},
+                        {"L1 / R1", "1 min", film_.length_ms != 0},
+                        {"L2 / R2", "5 min", film_.length_ms != 0},
+                        {t(kStrBtnCircle), t(kStrHintStop), true}};
+  draw_hints(l, hints, 5);
+}
+
 void App::draw_all(DrawList* l) {
+  if (watching_) {
+    draw_film(l);
+    return;
+  }
   if (player_.active()) {
-    // The counters matter for the test clip, and for a film only at its start.
-    const bool wait = player_.waiting();
-    if (streaming_ && !wait && now_ - played_since_ > 15000000) return;
     l->round_rect(kMarginX, 640, 640, 44, 10, rgb(0x0B0A14, 0.75f));
-    l->text(kFontSmall, kMarginX + 18, 649, wait ? std::string(t(streaming_ ? kStrPlayWait : kStrVidRunning)) : play_counts(), kText);
-    if (streaming_ && !picture_) l->text(kFontTitle, kLayoutW / 2, 330, played_name_, kText, kAlignCenter);
+    l->text(kFontSmall, kMarginX + 18, 649, player_.waiting() ? std::string(t(kStrVidRunning)) : play_counts(), kText);
     return;
   }
   if (!settings_) {

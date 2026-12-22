@@ -1,4 +1,5 @@
 // Sign-in against the real server started by run.py.
+#include <cstdlib>
 #include <cstring>
 
 #include "../test.h"
@@ -174,8 +175,12 @@ ApiResult browse(const Session& s, const std::string& type, std::vector<MediaIte
 
 struct Units : public TsSink {
   int video = 0, audio = 0;
+  uint64_t first = 0;
   TsDemuxer demuxer{this};
-  bool on_video(std::string*, uint64_t) override { return ++video; }
+  bool on_video(std::string*, uint64_t pts) override {
+    if (!video) first = pts;
+    return ++video;
+  }
   bool on_audio(std::string*, uint64_t) override { return ++audio; }
 };
 static bool demux(void* arg, const char* data, size_t size) {
@@ -187,22 +192,33 @@ TEST(api_streams) {
   CHECK(api().sign_in(kUser, kPassword, &s).ok());
   std::vector<MediaItem> v, one;
   int total = 0;
-  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 3 && total == 3);
-  if (v.size() != 3) return;
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 4 && total == 4);
+  if (v.size() != 4) return;
   CHECK(v[0].name.compare(0, 7, "Convert") == 0 && v[0].year == 2001 && v[0].seconds == 20 && v[0].type == kMediaMovie);
-  CHECK(browse(s, "movies", &one, &total, 1, 1).ok() && one.size() == 1 && one[0].id == v[1].id && total == 3);
+  CHECK(browse(s, "movies", &one, &total, 1, 1).ok() && one.size() == 1 && one[0].id == v[1].id && total == 4);
   for (int i = 0; i < 2; i++) {
     Units u;
     const std::string id(32, char('a' + i));
-    CHECK(api().stream(s, v[i].id, id, demux, &u).ok());
+    CHECK(api().stream(s, v[i].id, id, 0, demux, &u).ok());
     u.demuxer.finish();
     printf("  %s: %d pictures, %d sound packets\n", v[i].name.c_str(), u.video, u.audio);
     CHECK(u.video == 480 && u.audio > 20 && u.demuxer.errors() == 0);
     api().stop_stream(s, id);
   }
+  // From the middle: exactly there when converted, at the key picture before (10.4 s) when not.
+  // Either way the time stamps tell where.
+  for (int i = 0; i < 2; i++) {
+    Units u;
+    const std::string id(32, char('d' + i));
+    CHECK(api().stream(s, v[i].id, id, 15000, demux, &u).ok());
+    const int64_t at = (int64_t(u.first) - JellyfinApi::kStreamDelay) / 90;
+    printf("  %s from 15 s: first picture at %d ms\n", v[i].name.c_str(), int(at));
+    CHECK(std::abs(at - (i ? 10417 : 15000)) < 60);
+    api().stop_stream(s, id);
+  }
   Units u;
-  CHECK(!api().stream(s, "00000000000000000000000000000000", std::string(32, 'c'), demux, &u).ok());
-  CHECK(!api().stream(s, "../../Users", std::string(32, 'c'), demux, &u).ok());
+  CHECK(!api().stream(s, "00000000000000000000000000000000", std::string(32, 'c'), 0, demux, &u).ok());
+  CHECK(!api().stream(s, "../../Users", std::string(32, 'c'), 0, demux, &u).ok());
 }
 
 TEST(api_series_details_search) {
@@ -274,7 +290,7 @@ TEST(api_images) {
   CHECK(api().sign_in(kUser, kPassword, &s).ok());
   std::vector<MediaItem> v, series;
   int total = 0;
-  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 3 && browse(s, "tvshows", &series, &total).ok());
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 4 && browse(s, "tvshows", &series, &total).ok());
   v.insert(v.end(), series.begin(), series.end());
   int posters = 0, backdrops = 0;
   std::string jpeg;
@@ -299,7 +315,7 @@ TEST(api_plays_a_film) {
   CHECK(api().sign_in(kUser, kPassword, &s).ok());
   std::vector<MediaItem> v;
   int total = 0;
-  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 3);
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 4);
   close_http();
   VideoDecoder* d = VideoDecoder::create();
   const bool available = d != nullptr;
@@ -309,7 +325,8 @@ TEST(api_plays_a_film) {
   CHECK(o.start(server(), kDevice));
   settle(&o);
   CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
-  if (v.size() != 3) return;
+  if (v.size() != 4) return;
+  v.erase(v.begin() + 2);
   // Stopped by the user while the server is converting.
   stream.reset();
   CHECK(o.play(v[0].id, &stream) && !o.play(v[1].id, &stream));
@@ -340,9 +357,125 @@ TEST(api_plays_a_film) {
     CHECK(p.error() == 0 && p.has_sound() && p.sound_gaps() == (i == 2) && p.waits() == 0);
     CHECK(p.shown() + p.dropped() == 480 && p.dropped() < 10);
     stream.cancel();
+    o.stop_playing(false);
     p.stop();
     CHECK(settle(&o).playback.ok());
   }
+}
+
+TEST(api_plays_from_the_middle) {
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  std::vector<MediaItem> v;
+  int total = 0;
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 4);
+  close_http();
+  VideoDecoder* d = VideoDecoder::create();
+  const bool available = d != nullptr;
+  delete d;
+  if (!available || v.size() != 4) return;
+  static ByteQueue stream;
+  Online o;
+  CHECK(o.start(server(), kDevice));
+  settle(&o);
+  CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
+  std::string memory(FrameQueue::kMaxFrames * FrameQueue::kFrameSize, 0);
+  Player p;
+  for (int i = 0; i < 2; i++) {
+    stream.reset();
+    CHECK(o.play(v[i].id, &stream, 15000) && p.start(&stream, 41, &memory[0], memory.size(), 15000, JellyfinApi::kStreamDelay));
+    FrameQueue::Frame f;
+    uint32_t first = 0, at = 0, held = 0;
+    int before = 0;
+    const uint64_t limit = platform::time_us() + 30000000;
+    while (!p.finished(platform::time_us()) && platform::time_us() < limit) {
+      const uint64_t now = platform::time_us();
+      p.frame(now, &f);
+      if (p.position(now, &at) && !first) first = at;
+      if (at > 16500 && !held) {
+        p.pause(true, now);
+        CHECK(p.position(now, &held) && !p.waiting());
+        before = p.shown();
+        for (int k = 0; k < 100; k++) {
+          p.frame(platform::time_us(), &f);
+          platform::sleep_us(8000);
+        }
+        CHECK(p.position(platform::time_us(), &at) && at == held && p.shown() - before <= 1);
+        p.pause(false, platform::time_us());
+      }
+      platform::sleep_us(8000);
+    }
+    printf("  %s: from %u to %u ms, %d pictures shown, %d dropped\n", v[i].name.c_str(), unsigned(first), unsigned(at), p.shown(), p.dropped());
+    CHECK(first >= 14850 && first < 15200 && at > 19800 && at < 20400);
+    CHECK(p.error() == 0 && std::abs(p.shown() + p.dropped() - 120) <= 2 && p.dropped() < 6 && p.sound_gaps() == 0);
+    stream.cancel();
+    o.stop_playing(false);
+    p.stop();
+    settle(&o);
+  }
+}
+
+// The server remembers the place, for this console and for the others.
+TEST(api_progress) {
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  std::vector<MediaItem> v;
+  int total = 0;
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 4);
+  if (v.size() != 4) return;
+  close_http();
+  static ByteQueue stream;
+  std::string out(1 << 20, 0);
+  Online o;
+  CHECK(o.start(server(), kDevice));
+  settle(&o);
+  CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
+  const auto position = [&]() {
+    MediaQuery q;
+    q.kind = MediaQuery::kDetails;
+    q.id = v[2].id;
+    MediaPage p;
+    CHECK(o.browse(q));
+    settle(&o);
+    CHECK(o.take_page(&p) && p.result.ok());
+    return p.item;
+  };
+  const auto play = [&](uint32_t from, uint32_t to, bool again) {
+    stream.reset();
+    CHECK(o.play(v[2].id, &stream, from, again));
+    for (int i = 0; i < 1000 && !stream.size(); i++) platform::sleep_us(10000);
+    CHECK(stream.size() > 0);
+    o.progress(to, false);
+    for (int i = 0; i < 100; i++) {
+      stream.read(reinterpret_cast<uint8_t*>(&out[0]), out.size());
+      platform::sleep_us(5000);
+      if (stream.ended()) break;
+    }
+  };
+  play(0, 100000, false);
+  stream.cancel();
+  o.stop_playing(false);
+  CHECK(settle(&o).playback.ok() && position().position == 100);
+  play(100000, 120000, false);
+  stream.cancel();
+  o.stop_playing(true);  // somewhere else in the same film
+  settle(&o);
+  CHECK(!o.play("bad id", &stream, 0, true) || settle(&o).playback.error == kApiSession);
+  play(200000, 210000, true);
+  stream.cancel();
+  o.stop_playing(true);
+  settle(&o);
+  o.stop_playing(false);  // stopped before the next place was reached
+  settle(&o);
+  CHECK(position().position == 210);
+  play(400000, 415000, false);
+  stream.cancel();
+  o.stop_playing(false);
+  settle(&o);
+  const MediaItem end = position();
+  CHECK(end.played && end.position == 0);
+  CHECK(o.sign_out());
+  settle(&o);
 }
 
 namespace {

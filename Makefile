@@ -10,12 +10,15 @@
 #   make test-api(-ps3)  sign-in against a real Jellyfin server started in a container
 #   make test-tls-ps3  mbedTLS self-tests as a PS3 program, run in RPCS3
 #   make run-rpcs3  installs the package content in a private RPCS3 and starts it
-VERSION  := 0.9.0
+VERSION  := 0.9.1
 TITLE    := JellyPS3
 TITLE_ID := JFPS30001
 CONTENT_ID := UP0001-$(TITLE_ID)_00-0000000000000000
 # PARAM.SFO wants XX.YY: 0.3.0 -> 00.30
 SFO_VERSION := $(shell echo $(VERSION) | awk -F. '{printf "%02d.%d%d", $$1, $$2, $$3}')
+ifneq ($(words $(subst ., ,$(VERSION)))$(shell echo $(SFO_VERSION) | wc -c),36)
+$(error VERSION $(VERSION) does not fit XX.YY: minor and patch go up to 9)
+endif
 
 PS3DEV  ?= /usr/local/ps3dev
 PSL1GHT ?= $(PS3DEV)
@@ -225,7 +228,7 @@ test-api-ps3: $(B)/ps3/api-tests.self $(PKG) $(B)/ps3/JellyPS3.self
 api-ps3-part:
 	RPCS3_INSTANCE=$(RPCS3_INSTANCE) scripts/install-rpcs3.sh $(TITLE_ID)
 	cp $(B)/ps3/api-tests.self $(RPCS3_USRDIR)/api-tests.self
-	TEST_PART=$(PART)/2 RPCS3_INSTANCE=$(RPCS3_INSTANCE) tests/jellyfin/run.py $(RPCS3_USRDIR) -- scripts/run-rpcs3.sh -t 120 \
+	TEST_PART=$(PART)/2 RPCS3_INSTANCE=$(RPCS3_INSTANCE) tests/jellyfin/run.py $(RPCS3_USRDIR) -- scripts/run-rpcs3.sh -t 180 \
 	  -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/api-tests.self > $(B)/ps3/api-tests-$(PART).log
 	@grep -E '^(ok|FAIL|TESTS)|^ +FAILED' $(B)/ps3/api-tests-$(PART).log
 

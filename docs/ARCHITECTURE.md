@@ -56,6 +56,12 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
   decodes the pictures from `UnitQueue`. With a single one, sound that comes after its pictures in the
   stream (up to 19 pictures later was measured) could not be reached while the picture queue was full.
 - **Mix to stereo:** on the console. The server doubles the volume when it mixes 5.1 down, which clips.
+- **Seeking:** a new stream is asked from the new place (`startTimeTicks`). When the server copies the
+  pictures it can only start at the key picture before, up to several seconds early; with
+  `copyTimestamps` the time stamps tell where (film time plus 1.4 s, ffmpeg's constant). The player
+  decodes what comes before the place asked without showing it.
+- **Position reports:** sent by the network thread from the stream's own callback, on a second
+  connection, since no other thread may use mbedTLS. Three seconds at most, less than what is buffered.
 - **Playback from the server:** the network thread writes to `ByteQueue` (16 MB), the player's thread
   reads from it. A full queue slows the download down. The network thread does nothing else meanwhile.
   To stop: cancel the queue first, as both threads may be waiting on it.

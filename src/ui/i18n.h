@@ -138,9 +138,13 @@
   X(Unsupported, "This kind of content cannot be opened yet", "Ce type de contenu ne peut pas encore être ouvert") \
   X(SearchFor, "Search:", "Recherche :") \
   X(SearchTitle, "Search a film, a series, an episode", "Rechercher un film, une série, un épisode") \
-  X(PlayFromStart, "Play from the start", "Lire depuis le début") \
+  X(PlayFromStart, "From the start", "Depuis le début") \
   X(WelcomeServer, "First, the address of your Jellyfin server.", "Pour commencer, l'adresse de votre serveur Jellyfin.") \
   X(WelcomeAccount, "Sign in to see your films and series.", "Connectez-vous pour voir vos films et vos séries.") \
+  X(ResumeAt, "Resume at", "Reprendre à") \
+  X(HintResume, "Resume", "Reprendre") \
+  X(HintPause, "Pause", "Pause") \
+  X(HintStop, "Stop", "Arrêter") \
   X(HintContinue, "Continue", "Continuer") \
   X(HintOpen, "Open", "Ouvrir") \
   X(HintBack, "Back", "Retour") \

@@ -80,8 +80,12 @@ class Online : public ImageSource {
   bool measure();
   bool browse(const MediaQuery& query);
   bool take_page(MediaPage* out);  // the next answer, if there is one
-  // Fills `out` until the end of the video or cancel(). `out` must outlive the action.
-  bool play(const std::string& item, ByteQueue* out);
+  // Fills `out` until the end of the video, then goes on telling the server where the playback
+  // is, until stop_playing(). `out` must outlive the action. `again`: the same playback goes on
+  // from another place, the server is not told of a new one.
+  bool play(const std::string& item, ByteQueue* out, uint32_t start_ms = 0, bool again = false);
+  void progress(uint32_t ms, bool paused);  // each frame, once something is shown
+  void stop_playing(bool again);            // `again`: play() follows
   void cancel();
   // For the image loader's thread. Refuses while an action runs, and an action interrupts it:
   // posters never delay what the user asked for.
@@ -106,12 +110,26 @@ class Online : public ImageSource {
   void run_home(JellyfinApi* api, const Session& session);
   void give(MediaPage* page);
   void run_play(JellyfinApi* api);
+  static void job_stopped(void* self);
+  void report(int what, uint32_t position_ms);
+  void report_if_due();
   static bool on_stream(void* self, const char* data, size_t size);
   void adopt(const Session& session);
   void forget_session();  // network thread
 
   JobQueue queue_;
   HttpClient* client_;         // network thread
+  // Network thread, during a playback: `client_` is busy with the film, so the reports have
+  // their own connection. Both work in turn on the same thread.
+  HttpClient* reporter_ = nullptr;
+  struct Playing {
+    Session session;
+    std::string item, id;
+    bool told = false, paused = false, received = false;
+    uint64_t last_us = 0;
+  } playing_;
+  std::atomic<uint32_t> position_ms_{0}, stopped_ms_{0};
+  std::atomic<bool> paused_{false}, showing_{false}, again_next_{false};
   std::string device_id_;
   std::atomic<bool> cancel_, stopping_;
   std::atomic<bool> image_cancel_{false};
@@ -130,5 +148,7 @@ class Online : public ImageSource {
   MediaQuery query_;
   std::vector<MediaPage> pages_;
   std::string item_;
+  uint32_t start_ms_ = 0;
+  bool again_ = false;
   ByteQueue* stream_ = nullptr;
 };

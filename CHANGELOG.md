@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.1 (unreleased)
+
+- Pause (Cross or START), and moving in the film: left and right 10 s, L1/R1 1 min, L2/R2 5 min.
+  Presses add up; the film goes there once they stop. A bar shows the place and the length.
+- A started film resumes where it was left, on this console or on another client; Square plays it
+  from the start.
+- The server is told what is played, where, and when it is paused or stopped.
+- A film whose connection is cut goes on from the same place, three times at most in a row.
+- Sound well ahead of the pictures no longer blocks the start of a playback.
+- The version in the XMB has two digits after the point: `make` now refuses a version it cannot show.
+
 ## 0.9.0 (unreleased)
 
 - Home page: libraries, what was started on another device, next episodes, recent additions. The

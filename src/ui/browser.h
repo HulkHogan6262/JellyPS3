@@ -21,6 +21,10 @@ class Browser {
   void search(const std::string& text);
   const std::string& play_id() const { return play_id_; }
   const std::string& play_name() const { return play_name_; }
+  uint32_t play_start() const { return play_start_; }    // seconds
+  uint32_t play_length() const { return play_length_; }  // 0: unknown
+  // The playback stopped there: shown at once, then asked again to the server.
+  void watched(uint32_t position);
 
   struct Context {
     Language lang;
@@ -43,6 +47,7 @@ class Browser {
     MediaQuery query;
     std::string title;
     bool loaded = false, failed = false;
+    bool stale = false;  // shown, but to be asked again
     ApiResult result;
     std::vector<Shelf> shelves;  // home; the first one is the libraries
     std::vector<int> columns;    // home: selected item of each shelf
@@ -63,7 +68,7 @@ class Browser {
   void push(const MediaQuery& query, const std::string& title, Online* online);
   void pop(Online* online);
   void open(const MediaItem& item, Online* online);
-  void play(const MediaItem& item);
+  void play(const MediaItem& item, bool from_start);
   void receive(MediaPage* page);
   static MediaList list_of(const Screen& s);
   static bool paged(const Screen& s) { return s.query.kind == MediaQuery::kList || s.query.kind == MediaQuery::kSeries; }
@@ -94,6 +99,7 @@ class Browser {
   MediaQuery asked_;  // running; kNone when nothing is
   std::string pending_search_;
   std::string play_id_, play_name_;
+  uint32_t play_start_ = 0, play_length_ = 0;
   bool unsupported_ = false;  // what the user tried to open
   const Context* c_ = nullptr;  // during draw()
   uint64_t last_us_ = 0;

@@ -8,6 +8,7 @@ void FrameQueue::reset(void* memory, size_t size) {
   for (int i = 0; i < kMaxFrames; i++) slots_[i] = Slot();
   shown_ = dropped_ = 0;
   cancelled_ = false;
+  skip_until_ = 0;
 }
 
 void* FrameQueue::picture_buffer(const VideoPicture&, size_t size) {
@@ -29,6 +30,10 @@ void* FrameQueue::picture_buffer(const VideoPicture&, size_t size) {
 void FrameQueue::picture_done(const VideoPicture& p, void* buffer) {
   platform::Lock lock(mutex_);
   Slot& s = slots_[(static_cast<uint8_t*>(buffer) - memory_) / kFrameSize];
+  if (p.pts < skip_until_) {
+    s.state = kFree;
+    return;
+  }
   s.frame.data = static_cast<uint8_t*>(buffer);
   s.frame.width = p.width;
   s.frame.height = p.height;

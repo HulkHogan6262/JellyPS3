@@ -106,9 +106,29 @@ void Browser::open(const MediaItem& i, Online* online) {
   else top().item = item;  // shown while the rest arrives
 }
 
-void Browser::play(const MediaItem& i) {
+void Browser::play(const MediaItem& i, bool from_start) {
+  play_start_ = from_start ? 0 : i.position;
+  play_length_ = i.seconds;
   play_id_ = i.id;
   play_name_ = i.type == kMediaEpisode && !i.series.empty() ? i.series + kDot + i.name : i.name;
+}
+
+void Browser::watched(uint32_t position) {
+  const auto update = [&](MediaItem* i) {
+    if (i->id != play_id_ || !play_length_) return;
+    // The limits of a Jellyfin server left at its defaults; its own answer follows.
+    const bool all = uint64_t(position) * 100 >= uint64_t(play_length_) * 90;
+    if (all) i->played = true;
+    i->position = all || play_length_ < 300 || uint64_t(position) * 100 < uint64_t(play_length_) * 5 ? 0 : position;
+  };
+  for (Screen& s : stack_) {
+    update(&s.item);
+    for (Shelf& shelf : s.shelves)
+      for (MediaItem& i : shelf.items) update(&i);
+    for (auto& page : s.pages)
+      for (MediaItem& i : page.second) update(&i);
+    if (s.query.kind != MediaQuery::kList) s.stale = true;
+  }
 }
 
 MediaList Browser::list_of(const Screen& s) {
@@ -119,7 +139,7 @@ MediaList Browser::list_of(const Screen& s) {
 // What is missing on this screen, the most urgent first.
 bool Browser::needs(const Screen& s, MediaQuery* q) {
   if (s.failed) return false;
-  if (s.query.kind != MediaQuery::kList && !s.loaded) {
+  if (s.query.kind != MediaQuery::kList && (!s.loaded || s.stale)) {
     *q = s.query;
     return true;
   }
@@ -140,8 +160,10 @@ void Browser::receive(MediaPage* p) {
   if (p->result.error == kApiHttp && p->result.http == kHttpCancelled) return;  // asked again when needed
   for (Screen& s : stack_) {
     if (s.query.kind != MediaQuery::kList && s.query == p->query) {
+      if (p->kept && !s.shelves.empty()) return;  // older than what is shown
       s.failed = !p->result.ok();
       s.result = p->result;
+      if (!p->kept) s.stale = false;
       if (s.failed) return;
       s.loaded = !p->kept;
       s.item = p->item;
@@ -165,6 +187,7 @@ void Browser::receive(MediaPage* p) {
         for (size_t i = 0; i < s.seasons.size() && s.season < 0; i++)
           if (s.seasons[i].number != 0 && s.seasons[i].unplayed) s.season = int(i);
         s.season = std::max(s.season, 0);
+        if (!s.seasons.empty()) s.season_id = s.seasons[s.season].id;  // the same one after a refresh
       }
       return;
     }
@@ -262,10 +285,14 @@ Browser::Wish Browser::update(uint32_t hit, uint32_t nav, const OnlineState& net
   else if ((hit & kTriangle) && (kind == MediaQuery::kHome || kind == MediaQuery::kList)) return kSearch;
   else if ((hit & kSquare) && s.failed) s.failed = false;  // try again what is missing
   else if ((hit & kSquare) && kind == MediaQuery::kSeries && i) open(*i, online);
+  else if ((hit & kSquare) && kind == MediaQuery::kDetails && i->position && i->playable()) {
+    play(*i, true);
+    return kPlay;
+  }
   else if ((hit & kSquare) && (kind == MediaQuery::kHome || kind == MediaQuery::kList) && asked_.kind == MediaQuery::kNone) reload();
   else if ((hit & kCross) && i) {
     if ((kind == MediaQuery::kDetails || kind == MediaQuery::kSeries) && i->playable()) {
-      play(*i);
+      play(*i, false);
       return kPlay;
     }
     if (kind != MediaQuery::kDetails) open(*i, online);
@@ -586,7 +613,7 @@ void Browser::draw_series(DrawList* l) {
   l->no_clip();
   draw_error(l);
   const bool any = s.total > 0;
-  const Hint hints[] = {{t(kStrBtnCross), t(kStrHintPlay), any && c_->can_play},
+  const Hint hints[] = {{t(kStrBtnCross), t(any && s.at(s.selected) && s.at(s.selected)->position ? kStrHintResume : kStrHintPlay), any && c_->can_play},
                         {t(kStrBtnSquare), t(s.failed ? kStrHintRetry : kStrHintDetails), any || s.failed},
                         {t(kStrBtnCircle), t(kStrHintBack), true},
                         {"L1 / R1", t(kStrHintSeason), s.seasons.size() > 1}};
@@ -638,17 +665,17 @@ void Browser::draw_details(DrawList* l) {
       y += 28;
     }
   if (c_->can_play) {
-    // Resuming where another client stopped is not possible yet: say so rather than surprise.
-    const char* label = t(i.position ? kStrPlayFromStart : kStrHintPlay);
+    const std::string label = i.position ? std::string(t(kStrResumeAt)) + " " + clock_text(i.position) : t(kStrHintPlay);
     const float w = std::max(200.0f, l->text_width(kFontBody, label) + 64);
     l->round_rect(x, button, w, 52, 26, kAccent);
     l->text(kFontBody, x + w / 2, button + 9, label, kText, kAlignCenter);
   }
   draw_error(l);
-  const Hint hints[] = {{t(kStrBtnCross), t(kStrHintPlay), c_->can_play},
+  const Hint hints[] = {{t(kStrBtnCross), t(i.position ? kStrHintResume : kStrHintPlay), c_->can_play},
+                        {t(kStrBtnSquare), t(kStrPlayFromStart), c_->can_play && i.position && !s.failed},
                         {t(kStrBtnCircle), t(kStrHintBack), true},
                         {t(kStrBtnSquare), t(kStrHintRetry), s.failed}};
-  draw_hints(l, hints, 3);
+  draw_hints(l, hints, 4);
 }
 
 void Browser::draw(DrawList* l, const Context& c) {

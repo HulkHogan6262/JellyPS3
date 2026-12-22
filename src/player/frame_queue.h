@@ -15,6 +15,9 @@ class FrameQueue : public VideoOutput {
   void reset(void* memory, size_t size);
   void cancel() { cancelled_ = true; }  // frees a waiting decoder; its pictures are dropped
 
+  // Pictures before this time are decoded, as the next ones need them, but never shown.
+  void skip_until(uint64_t pts) { skip_until_ = pts; }
+
   struct Frame {
     const uint8_t* data = nullptr;
     int width = 0, height = 0;
@@ -44,4 +47,5 @@ class FrameQueue : public VideoOutput {
   int count_ = 0, shown_ = 0, dropped_ = 0;
   mutable platform::Mutex mutex_;
   std::atomic<bool> cancelled_{false};
+  std::atomic<uint64_t> skip_until_{0};
 };

@@ -1,0 +1,169 @@
+#include <unistd.h>
+
+#include <cstring>
+
+#include "config/config.h"
+#include "core/job_queue.h"
+#include "core/storage.h"
+#include "test.h"
+#include "ui/i18n.h"
+#include "utils/endian.h"
+#include "utils/file.h"
+#include "utils/log.h"
+#include "utils/text.h"
+
+TEST(endian_is_explicit) {
+  const uint8_t b[4] = {0x12, 0x34, 0x56, 0x78};
+  CHECK(load_be32(b) == 0x12345678);
+  CHECK(load_le32(b) == 0x78563412);
+  uint8_t o[4];
+  store_be32(o, 0x12345678);
+  CHECK(memcmp(o, b, 4) == 0);
+  store_le32(o, 0x78563412);
+  CHECK(memcmp(o, b, 4) == 0);
+  const uint32_t one = 1;
+  uint8_t first;
+  memcpy(&first, &one, 1);
+#ifdef __PPU__
+  CHECK(first == 0);  // proves this run really is big-endian
+#else
+  CHECK(first == 1);
+#endif
+}
+
+TEST(crc32_reference_value) { CHECK(crc32("123456789", 9) == 0xCBF43926); }
+
+TEST(utf8_valid_and_malformed) {
+  const char* s = "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80";
+  CHECK(utf8_next(&s) == 'a');
+  CHECK(utf8_next(&s) == 0xE9);
+  CHECK(utf8_next(&s) == 0x20AC);
+  CHECK(utf8_next(&s) == 0x1F600);
+  CHECK(utf8_next(&s) == 0);
+  CHECK(*s == 0);
+  const char* bad[] = {"\xC3", "\xE2\x82", "\xFF", "\xC0\x80", "\xED\xA0\x80", "\xF8\x88"};
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+    const char* p = bad[i];
+    CHECK(utf8_next(&p) == 0xFFFD);
+    size_t n = 1;
+    while (utf8_next(&p)) n++;
+    CHECK(n <= strlen(bad[i]));
+  }
+}
+
+TEST(byte_sizes) {
+  CHECK(format_bytes(512, false) == "512 B");
+  CHECK(format_bytes(1536, false) == "1.5 KB");
+  CHECK(format_bytes(1536, true) == "1,5 Ko");
+  CHECK(format_bytes(uint64_t(200) << 30, true) == "200 Go");
+}
+
+TEST(strings_exist_in_both_languages) {
+  for (int l = 0; l < kLanguageCount; l++)
+    for (int i = 0; i < kStrCount; i++) CHECK(*tr(Language(l), StringId(i)) != 0);
+}
+
+TEST(config_round_trip) {
+  Config a, b;
+  a.set("server", "https://media.example.org/jellyfin");
+  a.set("odd", "line\nwith \\ and = signs\\n");
+  a.set("empty", "");
+  a.set_int("n", -42);
+  CHECK(b.parse(a.serialize()));
+  CHECK(b.get("server") == a.get("server"));
+  CHECK(b.get("odd") == a.get("odd"));
+  CHECK(b.get("empty", "x") == "");
+  CHECK(b.get_int("n", 0) == -42);
+  CHECK(b.get_int("server", 7) == 7);
+  CHECK(b.get_int("absent", 7) == 7);
+}
+
+TEST(config_rejects_damage) {
+  Config a, b;
+  a.set("k", "value");
+  b.set("k", "kept");
+  std::string s = a.serialize();
+  std::string flipped = s;
+  flipped[2] ^= 1;
+  CHECK(!b.parse(flipped));
+  for (size_t n = 0; n + 2 < s.size(); n++) CHECK(!b.parse(s.substr(0, n)));
+  CHECK(b.get("k") == "kept");
+}
+
+TEST(file_atomic_replace_and_recovery) {
+  const std::string p = data_path("tmp/t.txt");
+  std::string s;
+  CHECK(write_file_atomic(p, "one"));
+  CHECK(write_file_atomic(p, "two"));
+  CHECK(read_file(p, &s, 100) && s == "two");
+  CHECK(!file_exists(p + ".new"));
+  CHECK(!read_file(p, &s, 2));  // larger than allowed
+
+  // Cut while writing the new file: the old one wins.
+  FILE* f = fopen((p + ".new").c_str(), "wb");
+  CHECK(f != nullptr);
+  if (f) { fputs("par", f); fclose(f); }
+  recover_file(p);
+  CHECK(read_file(p, &s, 100) && s == "two");
+  CHECK(!file_exists(p + ".new"));
+
+  // Cut between the removal and the rename: the new one wins.
+  CHECK(rename(p.c_str(), (p + ".new").c_str()) == 0);
+  recover_file(p);
+  CHECK(read_file(p, &s, 100) && s == "two");
+  unlink(p.c_str());
+}
+
+TEST(storage_check_passes) {
+  StorageReport r;
+  storage_check(&r);
+  CHECK(r.dirs_ok);
+  CHECK(r.write_ok);
+  CHECK(r.read_ok);
+  CHECK(r.atomic_ok);
+  CHECK(r.free_bytes > 0);
+}
+
+TEST(log_rotates) {
+  const std::string p = data_path("tmp/log.txt");
+  log_open(p, 200);
+  for (int i = 0; i < 8; i++) {
+    LOGI("a line long enough to fill the file quickly, number %d", i);
+    log_flush();
+  }
+  std::string s;
+  CHECK(read_file(p, &s, 200));
+  CHECK(s.find("number 7") != std::string::npos);
+  CHECK(file_exists(p + ".1") && file_exists(p + ".2") && !file_exists(p + ".3"));
+  log_open("", 0);
+  unlink(p.c_str());
+  unlink((p + ".1").c_str());
+  unlink((p + ".2").c_str());
+}
+
+static void append(void* arg) {
+  std::string* s = static_cast<std::string*>(arg);
+  *s += char('a' + s->size());
+}
+TEST(job_queue_runs_everything_in_order) {
+  std::string out;
+  {
+    JobQueue q;
+    CHECK(!q.push(append, &out));  // not started
+    CHECK(q.start("test"));
+    for (int i = 0; i < 20; i++) CHECK(q.push(append, &out));
+    q.stop();
+    CHECK(!q.push(append, &out));
+  }
+  CHECK(out == "abcdefghijklmnopqrst");
+}
+
+TEST(random_source_works) {
+  uint8_t a[5000], b[5000];
+  CHECK(platform::random_bytes(a, sizeof a));
+  CHECK(platform::random_bytes(b, sizeof b));
+  CHECK(memcmp(a, b, sizeof a) != 0);
+  int seen[256] = {0}, distinct = 0;
+  for (size_t i = 0; i < sizeof a; i++) distinct += seen[a[i]]++ == 0;
+  CHECK(distinct > 240);
+}

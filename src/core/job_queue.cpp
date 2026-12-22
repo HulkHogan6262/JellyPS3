@@ -5,8 +5,8 @@ JobQueue::JobQueue()
 
 JobQueue::~JobQueue() { stop(); }
 
-bool JobQueue::start(const char* name) {
-  running_ = thread_.start(name, &JobQueue::run, this, 128 * 1024);
+bool JobQueue::start(const char* name, size_t stack_size) {
+  running_ = thread_.start(name, &JobQueue::run, this, stack_size);
   return running_;
 }
 

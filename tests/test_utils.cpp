@@ -191,3 +191,12 @@ TEST(local_addresses) {
   for (size_t i = 0; i < sizeof yes / sizeof *yes; i++) CHECK(is_local_ipv4(yes[i]));
   for (size_t i = 0; i < sizeof no / sizeof *no; i++) CHECK(!is_local_ipv4(no[i]));
 }
+
+TEST(utf16_round_trip) {
+  const std::string s = "h\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x8E\xAC";
+  const std::vector<uint16_t> w = utf8_to_utf16(s);
+  CHECK(w.size() == 7 && w[1] == 0xE9 && w[3] == 0x20AC && w[5] == 0xD83C && w[6] == 0xDFAC);
+  CHECK(utf16_to_utf8(w) == s);
+  std::vector<uint16_t> bad(1, 0xD83C);  // half a pair
+  CHECK(utf16_to_utf8(bad) == "\xEF\xBF\xBD");
+}

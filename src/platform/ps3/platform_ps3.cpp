@@ -50,6 +50,8 @@ bool random_bytes(void* out, size_t size) {
 
 const char* data_dir() { return "/dev_hdd0/game/" JELLYPS3_TITLE_ID "/USRDIR/"; }
 
+const char* resource_dir() { return data_dir(); }
+
 bool disk_free(const char* path, uint64_t* bytes) {
   u32 block = 0;
   u64 blocks = 0;
@@ -89,7 +91,7 @@ NetworkInfo network_info() {
   union net_ctl_info info;
   memset(&info, 0, sizeof info);
   if (netCtlGetInfo(NET_CTL_INFO_IP_ADDRESS, &info) == 0)
-    strncpy(out.address, info.ip_address, sizeof out.address - 1);
+    memcpy(out.address, info.ip_address, sizeof out.address - 1);  // stays terminated
   return out;
 }
 

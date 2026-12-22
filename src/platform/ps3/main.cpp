@@ -7,6 +7,7 @@
 #include "NotoSans_Regular_ttf.h"
 #include "NotoSans_SemiBold_ttf.h"
 #include "core/app.h"
+#include "platform/ps3/osk.h"
 #include "platform/ps3/rsx_renderer.h"
 #include "utils/log.h"
 
@@ -16,7 +17,10 @@ namespace {
 volatile bool g_running = true;
 volatile bool g_xmb_open = false;
 
+SystemKeyboard g_keyboard;
+
 void on_sysutil(u64 status, u64, void*) {
+  g_keyboard.on_event(status);
   if (status == SYSUTIL_EXIT_GAME) g_running = false;
   else if (status == SYSUTIL_MENU_OPEN) g_xmb_open = true;
   else if (status == SYSUTIL_MENU_CLOSE) g_xmb_open = false;
@@ -78,6 +82,7 @@ int main() {
   ioPadInit(MAX_PORT_NUM);
 
   DisplayInfo display;
+  display.text_input = true;
   display.width = renderer.width();
   display.height = renderer.height();
   display.video_memory_total = renderer.video_memory_total();
@@ -91,7 +96,11 @@ int main() {
     while (g_running) {
       sysUtilCheckCallback();
       read_pad(&pad);
-      app.update(g_xmb_open ? PadState() : pad, platform::time_us());
+      std::string title, text;
+      bool accepted;
+      if (app.take_text_request(&title, &text) && !g_keyboard.open(title, text)) LOGE("no keyboard");
+      if (g_keyboard.take_result(&accepted, &text)) app.text_entered(accepted, text);
+      app.update(g_xmb_open || g_keyboard.is_open() ? PadState() : pad, platform::time_us());
       app.draw(&list);
       renderer.draw(list, App::kClearColor);
       renderer.flip();
@@ -100,6 +109,7 @@ int main() {
         reported = true;
       }
     }
+    g_keyboard.abort();
     app.stop();
   }
   renderer.shutdown();

@@ -21,6 +21,8 @@ bool random_bytes(void* out, size_t size);
 
 // Root of the application's data, with a trailing '/'.
 const char* data_dir();
+// Read-only files shipped with the application, with a trailing '/'.
+const char* resource_dir();
 bool disk_free(const char* path, uint64_t* bytes);
 bool make_dir(const char* path);  // true if it exists afterwards
 bool sync_file(FILE* f);          // flushes down to the device

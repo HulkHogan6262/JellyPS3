@@ -57,6 +57,7 @@ TEST(net_tls_versions) {
   CHECK(r.content_type == "text/plain");
   r = get(url("tls13", "/hello"));
   CHECK(r.error == kHttpOk && r.body == "hello" && r.tls_version == "TLSv1.3");
+  CHECK(get(format("https://127.0.0.1:%d/hello", port("good"))).error == kHttpOk);  // address in the certificate
   CHECK(get(url("tls10", "/hello")).error == kHttpTls);
   CHECK(get(url("http", "/hello")).error == kHttpTls);  // not a TLS server
 }

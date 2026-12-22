@@ -133,3 +133,28 @@ TEST(app_settings_survive_restart) {
   CHECK(app.launches() == first + 1);
   CHECK(app.language() == kEnglish);
 }
+
+TEST(app_server_address) {
+  {
+    App app;
+    DisplayInfo d;
+    d.text_input = true;
+    app.start(d);
+    app.show(App::kTabNetwork);
+    std::string title, text;
+    CHECK(!app.take_text_request(&title, &text));
+    app.update(pad(kSquare), 1000);
+    CHECK(app.take_text_request(&title, &text) && !title.empty());
+    CHECK(!app.take_text_request(&title, &text));
+    CHECK(!app.set_server("not an address"));
+    CHECK(app.set_server("127.0.0.1:1/jelly/"));
+    app.text_entered(false, "https://other");  // cancelled
+    CHECK(app.server() == "https://127.0.0.1:1/jelly");
+    app.check_server_now();
+    for (int i = 0; i < 500 && !app.net_done(); i++) platform::sleep_us(10000);
+    CHECK(app.net_done() && app.server_check().error == kHttpConnect);
+  }
+  App app;
+  app.start(DisplayInfo());
+  CHECK(app.server() == "https://127.0.0.1:1/jelly");
+}

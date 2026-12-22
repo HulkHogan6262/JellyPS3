@@ -1,10 +1,15 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // Reads one code point and advances *s. Malformed input yields U+FFFD and
 // advances by one byte, so a loop until '\0' always terminates.
 uint32_t utf8_next(const char** s);
+
+// The console's keyboard speaks UTF-16. Malformed input becomes U+FFFD.
+std::vector<uint16_t> utf8_to_utf16(const std::string& s);
+std::string utf16_to_utf8(const std::vector<uint16_t>& s);
 
 uint32_t crc32(const void* data, size_t size, uint32_t crc = 0);
 

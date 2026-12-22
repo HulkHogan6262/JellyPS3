@@ -48,6 +48,8 @@ const char* data_dir() {
   return dir.c_str();
 }
 
+const char* resource_dir() { return "assets/certificates/"; }
+
 bool disk_free(const char* path, uint64_t* bytes) {
   struct statvfs s;
   if (statvfs(path, &s) != 0) return false;

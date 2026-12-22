@@ -1,5 +1,6 @@
 // Development build:
 //   jellyps3-desktop [--size WxH]                      window (needs SDL2)
+// Both: [--server ADDRESS]  sets the server; a screenshot then waits for its answer.
 //   jellyps3-desktop --screenshot OUT.ppm [--tab N] [--lang fr|en] [--size WxH]
 #include <cstdio>
 #include <cstdlib>
@@ -77,12 +78,13 @@ static int run_window(App* app, DrawList* list, FontAtlas* atlas, SoftRenderer* 
 
 int main(int argc, char** argv) {
   int w = 1280, h = 720, tab = 0;
-  const char *shot = nullptr, *lang = nullptr;
+  const char *shot = nullptr, *lang = nullptr, *server = nullptr;
   for (int i = 1; i < argc; i++) {
     const bool more = i + 1 < argc;
     if (!strcmp(argv[i], "--size") && more) sscanf(argv[++i], "%dx%d", &w, &h);
     else if (!strcmp(argv[i], "--screenshot") && more) shot = argv[++i];
     else if (!strcmp(argv[i], "--tab") && more) tab = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--server") && more) server = argv[++i];
     else if (!strcmp(argv[i], "--lang") && more) lang = argv[++i];
     else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
   }
@@ -106,7 +108,10 @@ int main(int argc, char** argv) {
   display.height = h;
   app.start(display);
 
+  if (server) app.text_entered(true, server);
+
   if (shot) {
+    for (int i = 0; server && i < 2000 && !app.net_done(); i++) platform::sleep_us(10000);
     for (int i = 0; i < 500 && !app.storage_done(); i++) platform::sleep_us(10000);
     if (lang) app.set_language(!strcmp(lang, "fr") ? kFrench : kEnglish);
     app.show(App::Tab(tab));

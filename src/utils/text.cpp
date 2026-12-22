@@ -22,6 +22,42 @@ uint32_t utf8_next(const char** s) {
   return c;
 }
 
+std::vector<uint16_t> utf8_to_utf16(const std::string& s) {
+  std::vector<uint16_t> out;
+  for (const char* p = s.c_str(); *p;) {
+    const uint32_t c = utf8_next(&p);
+    if (c < 0x10000) {
+      out.push_back(uint16_t(c));
+    } else {
+      out.push_back(uint16_t(0xD800 + ((c - 0x10000) >> 10)));
+      out.push_back(uint16_t(0xDC00 + ((c - 0x10000) & 0x3FF)));
+    }
+  }
+  return out;
+}
+
+std::string utf16_to_utf8(const std::vector<uint16_t>& s) {
+  std::string out;
+  for (size_t i = 0; i < s.size(); i++) {
+    uint32_t c = s[i];
+    if (c >= 0xD800 && c < 0xE000) {
+      if (c < 0xDC00 && i + 1 < s.size() && s[i + 1] >= 0xDC00 && s[i + 1] < 0xE000)
+        c = 0x10000 + ((c - 0xD800) << 10) + (s[++i] - 0xDC00);
+      else
+        c = 0xFFFD;
+    }
+    if (c < 0x80) {
+      out += char(c);
+    } else {
+      const int extra = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+      static const uint8_t lead[] = {0, 0xC0, 0xE0, 0xF0};
+      out += char(lead[extra] | c >> (6 * extra));
+      for (int k = extra - 1; k >= 0; k--) out += char(0x80 | ((c >> (6 * k)) & 0x3F));
+    }
+  }
+  return out;
+}
+
 uint32_t crc32(const void* data, size_t size, uint32_t crc) {
   const uint8_t* p = static_cast<const uint8_t*>(data);
   crc = ~crc;

@@ -6,13 +6,14 @@
 #   make test-ps3   the same tests as a PS3 program, run in RPCS3 (big-endian)
 #   make test-net   HTTP and TLS client against a local server, on this machine
 #   make test-net-ps3  the same as a PS3 program, run in RPCS3
+#   make test-online(-ps3)  the same client against public servers
 #   make test-tls-ps3  mbedTLS self-tests as a PS3 program, run in RPCS3
 #   make run-rpcs3  installs the package content in a private RPCS3 and starts it
-VERSION  := 0.1.0
+VERSION  := 0.2.0
 TITLE    := JellyPS3
 TITLE_ID := JFPS30001
 CONTENT_ID := UP0001-$(TITLE_ID)_00-0000000000000000
-# PARAM.SFO wants XX.YY: 0.1.0 -> 00.10
+# PARAM.SFO wants XX.YY: 0.2.0 -> 00.20
 SFO_VERSION := $(shell echo $(VERSION) | awk -F. '{printf "%02d.%d%d", $$1, $$2, $$3}')
 
 PS3DEV  ?= /usr/local/ps3dev
@@ -36,7 +37,7 @@ NET_DEFS := -DCURL_STATICLIB -isystem third_party/mbedtls \
   -DMBEDTLS_USER_CONFIG_FILE='"tls_user_config.h"' -DTF_PSA_CRYPTO_USER_CONFIG_FILE='"crypto_user_config.h"'
 NET_LIBS := -lcurl -lmbedtls
 
-.PHONY: all ps3 pkg desktop test test-ps3 test-net test-net-ps3 test-tls-ps3 deps-ps3 deps-host run-rpcs3 assets clean
+.PHONY: all ps3 pkg desktop test test-ps3 test-net test-net-ps3 test-online test-online-ps3 test-tls-ps3 deps-ps3 deps-host run-rpcs3 assets clean
 .SECONDARY:
 .DELETE_ON_ERROR:
 all: ps3
@@ -129,7 +130,7 @@ $(B)/desktop/%.o: %.cpp Makefile | deps-host
 	$(CXX) $(HOST_CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 # ---- Tests ------------------------------------------------------------------
-ifneq ($(filter test test-net,$(MAKECMDGOALS)),)
+ifneq ($(filter test test-net test-online,$(MAKECMDGOALS)),)
 # Whichever compiler has the sanitizer runtimes; without them the tests still
 # run, but say so.
 SAN_FLAGS := -fsanitize=address,undefined -fno-sanitize-recover=all
@@ -159,6 +160,12 @@ $(B)/test/%.o: %.cpp Makefile | deps-host
 	@mkdir -p $(@D)
 	$(TEST_CXX) $(HOST_CXXFLAGS) $(SAN) -MMD -MP -c $< -o $@
 
+PROBE_SRC := $(COMMON_SRC) tests/main.cpp tests/online/probe.cpp
+test-online: $(B)/test/run-probe
+	JELLYPS3_DATA=$(B)/test/net-data $<
+$(B)/test/run-probe: $(PROBE_SRC:%.cpp=$(B)/test/%.o) $(B)/test/src/platform/desktop/platform_desktop.o
+	$(TEST_CXX) $(SAN) $^ $(HOST_LIBS) -o $@
+
 PS3_TEST_OBJ := $(patsubst %.cpp,$(B)/ps3/%.o,$(COMMON_SRC) $(TEST_SRC) src/platform/ps3/platform_ps3.cpp)
 $(B)/ps3/tests.elf: $(PS3_TEST_OBJ) $(FONT_OBJ)
 	ppu-g++ $(PS3_LDFLAGS) $^ $(PS3_LIBS) -o $@
@@ -177,6 +184,14 @@ test-net-ps3: $(B)/ps3/net-tests.self $(PKG) $(B)/ps3/JellyPS3.self
 	tests/net/run.py $(RPCS3_USRDIR) -- scripts/run-rpcs3.sh -r Null -t 60 \
 	  -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/net-tests.self | tee $(B)/ps3/net-tests.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/net-tests.log
+
+$(B)/ps3/probe.elf: $(PROBE_SRC:%.cpp=$(B)/ps3/%.o) $(B)/ps3/src/platform/ps3/platform_ps3.o $(FONT_OBJ)
+	ppu-g++ $(PS3_LDFLAGS) $^ $(PS3_LIBS) -o $@
+test-online-ps3: $(B)/ps3/probe.self $(PKG) $(B)/ps3/JellyPS3.self
+	scripts/install-rpcs3.sh $(TITLE_ID)
+	cp $< $(RPCS3_USRDIR)/probe.self
+	scripts/run-rpcs3.sh -r Null -t 90 -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/probe.self | tee $(B)/ps3/probe.log
+	@grep -q 'TESTS PASSED' $(B)/ps3/probe.log
 
 $(B)/ps3/tls-selftest.elf: $(B)/ps3/tests/tls/crypto_selftest.o $(B)/ps3/src/tls/mbedtls_platform.o $(B)/ps3/src/platform/ps3/platform_ps3.o
 	ppu-g++ $(PS3_LDFLAGS) $^ $(PS3_LIBS) -o $@

@@ -11,7 +11,7 @@ class JobQueue {
 
   JobQueue();
   ~JobQueue();  // finishes the queued jobs first
-  bool start(const char* name);
+  bool start(const char* name, size_t stack_size = 128 * 1024);
   bool push(Job job, void* arg);  // false when full: the caller decides
   void stop();
 

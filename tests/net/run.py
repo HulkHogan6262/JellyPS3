@@ -5,6 +5,7 @@
 
 Creates throwaway certificates (one valid, others wrong in one way each) with the
 openssl command, and tells the program the ports through DATA_DIR/tmp/net-test.cfg.
+With JELLYPS3_APP=1 it also prepares the application: server address and authority.
 """
 import http.server
 import os
@@ -18,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 
 data = pathlib.Path(sys.argv[1])
 command = sys.argv[sys.argv.index("--") + 1:]
@@ -69,6 +71,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         p, port = self.path, self.ports
         if p == "/hello":
             self.answer(b"hello", headers=[("Content-Type", "text/plain")])
+        elif p == "/System/Info/Public":  # what a Jellyfin server says to anyone
+            self.answer(b'{"ServerName":"Test","Version":"12.4.0","ProductName":"Jellyfin Server"}',
+                        headers=[("Content-Type", "application/json")])
         elif p == "/echo":
             self.answer(str(self.headers).encode())
         elif p == "/missing":
@@ -161,7 +166,7 @@ def serve_old_tls():
 
 make_ca("ca")
 make_ca("stranger")
-names = "DNS:good.test,DNS:alias.test"
+names = "DNS:good.test,DNS:alias.test,IP:127.0.0.1"
 make_cert("good", "ca", names)
 make_cert("rsa", "ca", names, key="2048")
 make_cert("wronghost", "ca", "DNS:elsewhere.test")
@@ -185,6 +190,11 @@ Handler.ports = ports
 (data / "tmp/net-ca.pem").write_bytes((work / "ca.pem").read_bytes())
 (data / "tmp/net-stranger.pem").write_bytes((work / "stranger.pem").read_bytes())
 (data / "tmp/net-test.cfg").write_text("".join(f"{k} {v}\n" for k, v in ports.items()))
+if os.environ.get("JELLYPS3_APP"):
+    (data / "config").mkdir(exist_ok=True)
+    (data / "config/ca.pem").write_bytes((work / "ca.pem").read_bytes())
+    settings = f"language=en\nserver=https://127.0.0.1:{ports['tls13']}\n".encode()
+    (data / "config/settings.cfg").write_bytes(settings + b"#crc=%08x\n" % zlib.crc32(settings))
 status = subprocess.run(command).returncode
 for f in work.iterdir():
     f.unlink()

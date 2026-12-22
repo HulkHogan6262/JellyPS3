@@ -16,7 +16,7 @@ CFW, Wi-Fi and other models are not tested.
 | Persistent storage in the title's directory | Feasible | [console] |
 | Secure random source | Available: `sysGetRandomNumber` | [console] |
 | TLS 1.2 and 1.3, HTTP | Works; fast enough for video with ChaCha20 only | [console] |
-| H.264 decoding by the system library (`cellVdec`, on SPUs) | Works at 720p and 1080p, every picture exact; speed on a console unknown | [run] / [open] |
+| H.264 decoding by the system library (`cellVdec`, on SPUs) | Works at 720p and 1080p, fast enough for both | [console] |
 | MPEG-2 decoding | Same library, used by Movian | [source] |
 | AAC, AC3, MP3, FLAC decoding | Software (FFmpeg); PSL1GHT has no `adec` header | [source] |
 | HEVC, VP9, AV1, HDR | Not on this hardware: server transcoding | [source] |
@@ -34,7 +34,9 @@ Memory taken by the H.264 decoder, as reported by the library in RPCS3: 32 MB at
 
 - Limits taken from Movian: level 4.2, 8 bits, and at 1080p at most 4 reference pictures. Anything
   else must be transcoded by the server. [source]
-- Frame rates measured in RPCS3 are those of the PC's processor and say nothing of the console. [open]
+- Speed on the HEN console: 117 pictures/s at 720p (4 Mbit/s), 64 at 1080p (10 Mbit/s), copy to main
+  memory included, nothing else running. [console]
+- Every picture is bit-exact in RPCS3 [run]; the user did not report that line for the console. [open]
 - PSL1GHT declares `pic_order_count` in `vdecH264Info` with the wrong size: every later member is
   shifted. Only width and height are read; time stamps give the display order.
 
@@ -129,6 +131,6 @@ reports that 0.3.1 works, without detailing 12.
 12. Quit and start again: still signed in.
 13. Cross measures the speeds: note the four values.
 
-Version 0.4.0, not done yet:
+Version 0.4.0, speeds reported (117 and 64); the other lines and fluidity were not:
 
 14. Video tab, Cross: note every value for 720p and 1080p, and whether the interface stays fluid.

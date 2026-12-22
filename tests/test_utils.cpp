@@ -7,6 +7,7 @@
 #include "core/storage.h"
 #include "test.h"
 #include "ui/i18n.h"
+#include "network/url.h"
 #include "utils/endian.h"
 #include "utils/file.h"
 #include "utils/log.h"
@@ -166,4 +167,27 @@ TEST(random_source_works) {
   int seen[256] = {0}, distinct = 0;
   for (size_t i = 0; i < sizeof a; i++) distinct += seen[a[i]]++ == 0;
   CHECK(distinct > 240);
+}
+
+TEST(server_url_is_normalized) {
+  std::string u;
+  CHECK(normalize_server_url(" Jelly.Example.org/media/ ", &u) && u == "https://jelly.example.org/media");
+  CHECK(normalize_server_url("HTTP://192.168.1.10:8096", &u) && u == "http://192.168.1.10:8096");
+  CHECK(normalize_server_url("https://a", &u) && u == "https://a");
+  const char* bad[] = {"", " ", "https://", "ftp://a", "file:///etc", "https://user:pw@a", "a b", "a?x=1",
+                       "a/#f", "a:0", "a:99999", "a:80x", "-a", "https://https://a", "a/\r\nX: 1", "[::1]"};
+  for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) CHECK(!normalize_server_url(bad[i], &u));
+}
+
+TEST(url_for_log_hides_secrets) {
+  CHECK(url_for_log("https://a/b?ApiKey=SECRET") == "https://a/b");
+  CHECK(url_for_log("https://a/b#SECRET") == "https://a/b");
+  CHECK(url_for_log("https://me:SECRET@a:1/b@c") == "https://a:1/b@c");
+}
+
+TEST(local_addresses) {
+  const char* yes[] = {"10.0.0.1", "127.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.1.1", "100.64.0.1"};
+  const char* no[] = {"8.8.8.8", "172.32.0.1", "172.15.0.1", "192.169.0.1", "100.128.0.1", "", "10.0.0", "10.0.0.1.evil", "10.0.0.256"};
+  for (size_t i = 0; i < sizeof yes / sizeof *yes; i++) CHECK(is_local_ipv4(yes[i]));
+  for (size_t i = 0; i < sizeof no / sizeof *no; i++) CHECK(!is_local_ipv4(no[i]));
 }

@@ -1,6 +1,8 @@
 #include <errno.h>
 #include <lv2/system.h>
 #include <lv2/sysfs.h>
+#include <net/net.h>
+#include <net/netctl.h>
 #include <ppu-lv2.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/systime.h>
 #include <sys/thread.h>
+#include <sysmodule/sysmodule.h>
 #include <sysutil/sysutil.h>
 #include <unistd.h>
 
@@ -61,6 +64,34 @@ bool make_dir(const char* path) {
 }
 
 bool sync_file(FILE* f) { return fflush(f) == 0 && fsync(fileno(f)) == 0; }
+
+static bool g_netctl = false;
+
+bool net_start() {
+  if (netInitialize() != 0) return false;  // loads SYSMODULE_NET
+  if (!g_netctl) g_netctl = sysModuleLoad(SYSMODULE_NETCTL) == 0 && netCtlInit() == 0;
+  return true;
+}
+void net_stop() {
+  if (g_netctl) {
+    netCtlTerm();
+    sysModuleUnload(SYSMODULE_NETCTL);
+    g_netctl = false;
+  }
+  netDeinitialize();
+}
+NetworkInfo network_info() {
+  NetworkInfo out;
+  memset(&out, 0, sizeof out);
+  s32 state = 0;
+  if (!g_netctl || netCtlGetState(&state) != 0 || state != NET_CTL_STATE_IPObtained) return out;
+  out.connected = true;
+  union net_ctl_info info;
+  memset(&info, 0, sizeof info);
+  if (netCtlGetInfo(NET_CTL_INFO_IP_ADDRESS, &info) == 0)
+    strncpy(out.address, info.ip_address, sizeof out.address - 1);
+  return out;
+}
 
 const char* system_language() {
   s32 lang;

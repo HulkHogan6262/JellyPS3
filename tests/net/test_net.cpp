@@ -1,0 +1,189 @@
+// The HTTP client against the servers of run.py: on the PC and in RPCS3.
+#include <cstdlib>
+#include <cstring>
+
+#include "../test.h"
+#include "core/storage.h"
+#include "network/http_client.h"
+#include "platform/platform.h"
+#include "utils/file.h"
+#include "utils/text.h"
+
+namespace {
+int port(const char* name) {
+  static std::string cfg;
+  if (cfg.empty()) read_file(data_path("tmp/net-test.cfg"), &cfg, 4096);
+  const size_t at = ("\n" + cfg).find("\n" + std::string(name) + " ");
+  return at == std::string::npos ? 0 : atoi(cfg.c_str() + at + strlen(name) + 1);
+}
+
+HttpClient* make_client(const char* ca, const char* extra) {
+  static const bool net = platform::net_start();
+  CHECK(net);
+  HttpClient* c = new HttpClient;
+  CHECK(c->init(data_path(ca), data_path(extra)));
+  const char* servers[] = {"good", "other", "http", "tls12", "tls13", "tls10", "wronghost",
+                           "expired", "future", "untrusted", "weak", "closed"};
+  for (size_t i = 0; i < sizeof servers / sizeof *servers; i++) {
+    CHECK(port(servers[i]) != 0);
+    c->add_resolve(format("good.test:%d:127.0.0.1", port(servers[i])));
+    c->add_resolve(format("alias.test:%d:127.0.0.1", port(servers[i])));
+  }
+  return c;
+}
+HttpClient& client() {
+  static HttpClient* c = make_client("tmp/net-ca.pem", "tmp/none.pem");
+  return *c;
+}
+
+std::string url(const char* server, const char* path, const char* scheme = "https") {
+  return format("%s://good.test:%d%s", scheme, port(server), path);
+}
+HttpResponse get(const std::string& u, HttpClient& c = client()) {
+  HttpRequest q;
+  q.url = u;
+  q.timeout_ms = 8000;
+  q.headers.push_back(std::make_pair("Authorization", "SECRET"));
+  HttpResponse r;
+  c.perform(q, &r);
+  return r;
+}
+bool has(const HttpResponse& r, const char* s) { return r.body.find(s) != std::string::npos; }
+}  // namespace
+
+TEST(net_tls_versions) {
+  HttpResponse r = get(url("tls12", "/hello"));
+  CHECK(r.error == kHttpOk && r.status == 200 && r.body == "hello" && r.tls_version == "TLSv1.2");
+  CHECK(r.content_type == "text/plain");
+  r = get(url("tls13", "/hello"));
+  CHECK(r.error == kHttpOk && r.body == "hello" && r.tls_version == "TLSv1.3");
+  CHECK(get(url("tls10", "/hello")).error == kHttpTls);
+  CHECK(get(url("http", "/hello")).error == kHttpTls);  // not a TLS server
+}
+
+TEST(net_bad_certificates_are_refused) {
+  const char* bad[] = {"wronghost", "expired", "future", "untrusted", "weak"};
+  for (int i = 0; i < 5; i++) {
+    const HttpResponse r = get(url(bad[i], "/hello"));
+    printf("  %s: %s\n", bad[i], r.detail.c_str());
+    CHECK(r.error == kHttpCertificate);
+    CHECK(r.body.empty() && r.status == 0);
+  }
+}
+
+TEST(net_additional_authority) {
+  HttpClient* c = make_client("tmp/net-ca.pem", "tmp/net-stranger.pem");
+  CHECK(c->has_extra_ca() && c->ca_count() == 2);
+  CHECK(get(url("untrusted", "/hello"), *c).error == kHttpOk);
+  CHECK(get(url("good", "/hello"), *c).error == kHttpOk);
+  CHECK(get(url("wronghost", "/hello"), *c).error == kHttpCertificate);
+  delete c;
+}
+
+TEST(net_no_authorities_no_connection) {
+  HttpClient c;
+  CHECK(!c.init(data_path("tmp/none.pem"), data_path("tmp/none.pem")));
+  c.add_resolve(format("good.test:%d:127.0.0.1", port("good")));
+  CHECK(get(url("good", "/hello"), c).error == kHttpCertificate);
+}
+
+TEST(net_token_stays_on_its_host) {
+  CHECK(has(get(url("good", "/echo")), "SECRET"));
+  CHECK(has(get(url("good", "/redirect-same")), "SECRET"));
+  const char* away[] = {"/redirect-host", "/redirect-port"};
+  for (int i = 0; i < 2; i++) {
+    const HttpResponse r = get(url("good", away[i]));
+    CHECK(r.error == kHttpOk && r.status == 200 && has(r, "User-Agent"));
+    CHECK(!has(r, "SECRET"));
+  }
+}
+
+TEST(net_redirects) {
+  CHECK(get(url("good", "/redirect-http")).error == kHttpInsecure);
+  CHECK(get(url("good", "/redirect-file")).error == kHttpInsecure);
+  CHECK(get(url("good", "/loop")).error == kHttpProtocol);
+  HttpRequest q;
+  q.url = url("good", "/redirect-post");
+  q.body = "password";
+  q.content_type = "application/json";
+  HttpResponse r;
+  client().perform(q, &r);
+  CHECK(r.error == kHttpOk && r.status == 307 && r.body.empty());
+  CHECK(r.location == url("other", "/echo"));
+}
+
+TEST(net_plain_http_only_when_chosen) {
+  HttpRequest q;
+  HttpResponse r;
+  q.url = url("http", "/hello", "http");
+  client().perform(q, &r);
+  CHECK(r.error == kHttpInsecure);
+  q.allow_http = true;
+  client().perform(q, &r);
+  CHECK(r.error == kHttpOk && r.body == "hello" && r.tls_version.empty());
+  q.url = url("http", "/redirect-https", "http");
+  client().perform(q, &r);
+  CHECK(r.error == kHttpOk && r.body == "hello" && !r.tls_version.empty());
+}
+
+TEST(net_bodies) {
+  HttpResponse r = get(url("good", "/chunked"));
+  CHECK(r.error == kHttpOk && r.body == "one,two,three");
+  r = get(url("good", "/big"));
+  bool same = r.body.size() == 1000000;
+  for (size_t i = 0; same && i < r.body.size(); i++) same = uint8_t(r.body[i]) == i * 7 % 251;
+  CHECK(r.error == kHttpOk && same);
+  CHECK(get(url("good", "/cut")).error == kHttpProtocol);
+  CHECK(get(url("good", "/missing")).status == 404);
+  HttpRequest q;
+  q.url = url("good", "/big");
+  q.max_response = 999999;
+  client().perform(q, &r);
+  CHECK(r.error == kHttpTooLarge && r.body.empty());
+  q = HttpRequest();
+  q.url = url("good", "/post");
+  q.body = "{\"a\":1}";
+  q.content_type = "application/json";
+  client().perform(q, &r);
+  CHECK(r.error == kHttpOk && r.body == "POST application/json {\"a\":1}");
+}
+
+TEST(net_connection_is_reused) {
+  get(url("good", "/hello"));
+  const HttpResponse r = get(url("good", "/hello"));
+  CHECK(r.error == kHttpOk && r.reused_connection && !r.tls_version.empty());
+}
+
+TEST(net_header_injection_is_refused) {
+  HttpRequest q;
+  q.url = url("good", "/echo");
+  q.headers.push_back(std::make_pair("X-Name", "a\r\nX-Evil: 1"));
+  HttpResponse r;
+  client().perform(q, &r);
+  CHECK(r.error == kHttpBadRequest);
+}
+
+static std::atomic<bool> g_cancel;
+static void cancel_soon(void*) {
+  platform::sleep_us(500000);
+  g_cancel = true;
+}
+TEST(net_failures_are_bounded) {
+  CHECK(get(url("closed", "/hello")).error == kHttpConnect);
+  HttpRequest q;
+  HttpResponse r;
+  q.url = url("good", "/slow");
+  q.timeout_ms = 700;
+  uint64_t start = platform::time_us();
+  client().perform(q, &r);
+  CHECK(r.error == kHttpTimeout && platform::time_us() - start < 2500000);
+  g_cancel = false;
+  q.timeout_ms = 8000;
+  q.cancel = &g_cancel;
+  platform::Thread t;
+  t.start("cancel", cancel_soon, nullptr, 16384);
+  start = platform::time_us();
+  client().perform(q, &r);
+  CHECK(r.error == kHttpCancelled && platform::time_us() - start < 2500000);
+  t.join();
+}

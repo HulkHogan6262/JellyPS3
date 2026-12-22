@@ -25,6 +25,15 @@ bool disk_free(const char* path, uint64_t* bytes);
 bool make_dir(const char* path);  // true if it exists afterwards
 bool sync_file(FILE* f);          // flushes down to the device
 
+// Sockets work between a successful net_start and net_stop.
+bool net_start();
+void net_stop();
+struct NetworkInfo {
+  bool connected;
+  char address[16];  // IPv4, empty when unknown
+};
+NetworkInfo network_info();
+
 // "fr", "en"... from the system settings.
 const char* system_language();
 

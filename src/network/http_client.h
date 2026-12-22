@@ -1,0 +1,75 @@
+// HTTP/1.1 client with keep-alive, on curl and mbedTLS. Blocking: use it from the
+// network thread only. One thread for the whole process, because neither mbedTLS (built
+// without threading) nor PSL1GHT's gethostbyname may be used from two at once.
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+enum HttpError {
+  kHttpOk,           // an answer arrived; look at its status
+  kHttpBadRequest,   // malformed URL or header
+  kHttpInsecure,     // would send data without TLS where that is not allowed
+  kHttpDns,
+  kHttpConnect,
+  kHttpTimeout,
+  kHttpTls,          // no common version or cipher, or not a TLS server
+  kHttpCertificate,  // untrusted, expired, or for another host
+  kHttpClock,        // same, but the console's date is wrong: most likely the cause
+  kHttpTooLarge,
+  kHttpCancelled,
+  kHttpProtocol      // connection cut, malformed answer, too many redirects...
+};
+
+struct HttpRequest {
+  std::string method;  // empty: GET, or POST when there is a body
+  std::string url;
+  // Secrets go in "Authorization", which is dropped when a redirect leaves the host.
+  std::vector<std::pair<std::string, std::string> > headers;
+  std::string body, content_type;
+  size_t max_response = 4 * 1024 * 1024;
+  uint32_t connect_timeout_ms = 10000, timeout_ms = 30000;
+  bool allow_http = false;  // the user chose http://; still limited to local addresses
+  const std::atomic<bool>* cancel = nullptr;
+};
+
+struct HttpResponse {
+  HttpError error = kHttpProtocol;
+  int status = 0;
+  std::string body, content_type;
+  std::string location;     // of a redirect that was not followed
+  std::string tls_version;  // "TLSv1.3", empty over plain HTTP
+  std::string detail;       // technical reason, in English, for the log
+  uint32_t total_ms = 0, handshake_ms = 0;
+  bool reused_connection = false;
+};
+
+class HttpClient {
+ public:
+  HttpClient();
+  ~HttpClient();
+  // `ca_file` is required. `extra_ca_file` may not exist: it lets people trust the
+  // authority of their own server, instead of turning verification off.
+  bool init(const std::string& ca_file, const std::string& extra_ca_file);
+  int ca_count() const { return ca_count_; }
+  bool has_extra_ca() const { return extra_ca_; }
+  void perform(const HttpRequest& request, HttpResponse* response);
+
+  // Fixed name resolution for tests: "host:port:address".
+  void add_resolve(const std::string& entry);
+  void set_user_agent(const std::string& ua) { user_agent_ = ua; }
+  static std::string versions();  // "libcurl/8.24.0 mbedTLS/4.1.2"
+
+ private:
+  HttpClient(const HttpClient&);
+  HttpClient& operator=(const HttpClient&);
+  struct Tls;
+  void* curl_;
+  void* resolve_;
+  Tls* tls_;
+  int ca_count_;
+  bool extra_ca_;
+  std::string user_agent_;
+};

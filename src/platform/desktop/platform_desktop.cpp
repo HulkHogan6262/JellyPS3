@@ -1,6 +1,9 @@
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <sys/random.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <time.h>
@@ -58,6 +61,28 @@ bool make_dir(const char* path) {
 }
 
 bool sync_file(FILE* f) { return fflush(f) == 0 && fsync(fileno(f)) == 0; }
+
+bool net_start() { return true; }
+void net_stop() {}
+// The address a packet would leave from. Connecting a datagram socket sends nothing.
+NetworkInfo network_info() {
+  NetworkInfo out;
+  memset(&out, 0, sizeof out);
+  const int s = socket(AF_INET, SOCK_DGRAM, 0);
+  sockaddr_in a;
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_port = htons(9);
+  a.sin_addr.s_addr = htonl(0xC0000201);  // 192.0.2.1, reserved for documentation
+  socklen_t size = sizeof a;
+  if (s >= 0 && connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 &&
+      getsockname(s, reinterpret_cast<sockaddr*>(&a), &size) == 0) {
+    out.connected = true;
+    inet_ntop(AF_INET, &a.sin_addr, out.address, sizeof out.address);
+  }
+  if (s >= 0) close(s);
+  return out;
+}
 
 const char* system_language() {
   const char* l = getenv("LANG");

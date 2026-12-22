@@ -4,6 +4,7 @@
 #   make desktop    Linux development build build/desktop/jellyps3
 #   make test       unit tests on this machine, with ASan and UBSan
 #   make test-ps3   the same tests as a PS3 program, run in RPCS3 (big-endian)
+#   make test-tls-ps3  mbedTLS self-tests as a PS3 program, run in RPCS3
 #   make run-rpcs3  installs the package content in a private RPCS3 and starts it
 VERSION  := 0.1.0
 TITLE    := JellyPS3
@@ -28,7 +29,7 @@ DEFS := -DJELLYPS3_VERSION='"$(VERSION)"' -DJELLYPS3_TITLE_ID='"$(TITLE_ID)"'
 CXXSTD := -std=gnu++14 -fno-exceptions -fno-rtti
 INCLUDES := -Isrc -isystem third_party/stb
 
-.PHONY: all ps3 pkg desktop test test-ps3 run-rpcs3 assets clean
+.PHONY: all ps3 pkg desktop test test-ps3 test-tls-ps3 deps run-rpcs3 assets clean
 .SECONDARY:
 .DELETE_ON_ERROR:
 all: ps3
@@ -149,6 +150,19 @@ test-ps3: $(B)/ps3/tests.self $(PKG) $(B)/ps3/JellyPS3.self
 	cp $< $(RPCS3_USRDIR)/tests.self
 	scripts/run-rpcs3.sh -r Null -t 60 -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/tests.self | tee $(B)/ps3/tests.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/tests.log
+
+# mbedTLS, built by scripts/build-deps.sh. Not linked into JellyPS3 yet.
+DEPS := $(B)/deps/ps3
+MBEDTLS_DEFS := -Ithird_party/mbedtls -isystem $(DEPS)/include \
+  -DMBEDTLS_USER_CONFIG_FILE='"tls_user_config.h"' -DTF_PSA_CRYPTO_USER_CONFIG_FILE='"crypto_user_config.h"'
+deps:
+	scripts/build-deps.sh
+$(B)/ps3/tls-selftest.elf: tests/tls/crypto_selftest.cpp src/tls/mbedtls_platform.cpp src/platform/ps3/platform_ps3.cpp | deps
+	@mkdir -p $(@D)
+	ppu-g++ $(filter-out -I$(B)/ps3/gen,$(PS3_CXXFLAGS)) $(MBEDTLS_DEFS) $^ $(PS3_LDFLAGS) -L$(DEPS)/lib -lmbedtls $(PS3_LIBS) -o $@
+test-tls-ps3: $(B)/ps3/tls-selftest.self
+	scripts/run-rpcs3.sh -r Null -t 40 -m 'TESTS (PASSED|FAILED)' $< | tee $(B)/ps3/tls.log
+	@grep -q 'TESTS PASSED' $(B)/ps3/tls.log
 
 assets:
 	python3 scripts/gen-assets.py

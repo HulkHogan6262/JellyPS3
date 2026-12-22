@@ -1,0 +1,13 @@
+// JellyPS3 changes to the default mbedtls_config.h: a TLS 1.2/1.3 client only.
+#undef MBEDTLS_NET_C     // sockets are ours
+#undef MBEDTLS_TIMING_C  // DTLS only
+#undef MBEDTLS_SSL_SRV_C
+#undef MBEDTLS_SSL_CACHE_C
+#undef MBEDTLS_SSL_TICKET_C
+#undef MBEDTLS_SSL_COOKIE_C
+#undef MBEDTLS_SSL_RENEGOTIATION
+#undef MBEDTLS_SSL_PROTO_DTLS
+#undef MBEDTLS_SSL_DTLS_ANTI_REPLAY
+#undef MBEDTLS_SSL_DTLS_CLIENT_PORT_REUSE
+#undef MBEDTLS_SSL_DTLS_CONNECTION_ID
+#undef MBEDTLS_SSL_DTLS_HELLO_VERIFY

@@ -16,6 +16,7 @@
 #include "renderer/draw_list.h"
 #include "ui/browser.h"
 #include "ui/i18n.h"
+#include "ui/setup.h"
 
 struct DisplayInfo {
   uint32_t width = 0, height = 0;
@@ -57,6 +58,7 @@ class App {
   void show(Tab tab) { tab_ = tab, settings_ = true; }
   bool in_settings() const { return settings_; }
   Browser& browser() { return browser_; }
+  const Setup& setup() const { return setup_; }
   void set_language(Language lang);
   Tab tab() const { return tab_; }
   Language language() const { return lang_; }
@@ -142,6 +144,10 @@ class App {
   Player player_;
   bool streaming_ = false;   // the playback comes from the server
   Browser browser_;
+  Setup setup_;               // instead of the browser, while signed out
+  bool setup_settings_ = false;
+  std::string setup_server_;  // when the settings were opened from there
+  Setup::Context setup_context() const;
   bool settings_ = false;     // the tabs are on screen, not the server's content
   // The film being watched, from the choice to the return to its page, whatever is loading.
   struct Film {

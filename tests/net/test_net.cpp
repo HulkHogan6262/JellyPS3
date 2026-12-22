@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "../test.h"
+#include "core/online.h"
 #include "core/storage.h"
 #include "network/http_client.h"
 #include "platform/platform.h"
@@ -253,4 +254,22 @@ TEST(net_without_waiting) {
   }
   client().abandon();
   CHECK(!client().poll(&r) && get(url("good", "/hello")).body == "hello");
+}
+
+TEST(net_discovery) {
+  Online o;
+  CHECK(o.start("", "test"));
+  const auto wait = [&]() {
+    for (int i = 0; i < 1000 && o.state().activity != kActNone; i++) platform::sleep_us(5000);
+    return o.state();
+  };
+  CHECK(!o.check());  // no server yet, and yet:
+  CHECK(o.discover("127.0.0.1", port("discovery")));
+  const OnlineState s = wait();
+  CHECK(s.activity == kActNone && s.found.size() == 2);
+  if (s.found.size() == 2) CHECK(s.found[0].name == "Salon" && s.found[1].url == "https://jelly.example.org");
+  CHECK(o.discover("127.0.0.1", port("closed")));  // nobody there
+  const uint64_t start = platform::time_us();
+  o.cancel();
+  CHECK(wait().found.empty() && platform::time_us() - start < 1000000);
 }

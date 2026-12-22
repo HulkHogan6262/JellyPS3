@@ -6,6 +6,7 @@
 #include "core/job_queue.h"
 #include "core/storage.h"
 #include "test.h"
+#include "network/discovery.h"
 #include "ui/i18n.h"
 #include "jellyfin/api.h"
 #include "network/url.h"
@@ -211,4 +212,24 @@ TEST(wipe_empties) {
   wipe(&s);
   CHECK(s.empty());
   wipe(&s);
+}
+
+TEST(discovery_answers) {
+  FoundServer s;
+  CHECK(read_discovery_answer("{\"Address\":\"http://192.168.1.85:8096\",\"Id\":\"912d\",\"Name\":\"Salon\",\"EndpointAddress\":null}", &s));
+  CHECK(s.url == "http://192.168.1.85:8096" && s.id == "912d" && s.name == "Salon");
+  const char* bad[] = {"", "{}", "[]", "Who is JellyfinServer?", "{\"Address\":3}", "{\"Address\":\"192.168.1.85:8096\"}",
+                       "{\"Address\":\"file:///etc\"}", "{\"Address\":\"http://user@host\"}", "{\"Address\":\"http://a b\"}"};
+  for (const char* b : bad) CHECK(!read_discovery_answer(b, &s));
+  CHECK(read_discovery_answer("{\"Address\":\"https://a.org/\",\"Name\":\"\\n\"}", &s) && s.name == "Jellyfin" && s.url == "https://a.org");
+  std::string name;
+  for (int i = 0; i < 100; i++) name += "\xC3\xA9";
+  CHECK(read_discovery_answer("{\"Address\":\"https://a.org\",\"Name\":\"x" + name + "\"}", &s) && s.name.size() == 59);
+  std::vector<FoundServer> list;
+  CHECK(add_server(s, &list) && !add_server(s, &list));
+  for (int i = 0; i < 20; i++) {
+    s.url = "https://a.org/" + std::string(1, char('a' + i));
+    add_server(s, &list);
+  }
+  CHECK(list.size() == 8);
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.4 (unreleased)
+
+- First launch: language, server, account, then a reminder of the buttons, instead of the settings tabs. The
+  same screens come back, from the server's check, when the console is signed out.
+- Jellyfin servers of the local network are found by themselves (UDP port 7359) and listed with their address.
+- An address that does not answer in https says why. For a local one, connecting without encryption is
+  offered as a choice, never done silently, and never when the certificate is what is wrong.
+
 ## 0.9.3 (unreleased)
 
 - Triangle during a film: choice of the audio track and of the subtitles. The server remembers it.

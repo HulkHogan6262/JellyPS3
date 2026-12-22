@@ -139,8 +139,38 @@
   X(SearchFor, "Search:", "Recherche :") \
   X(SearchTitle, "Search a film, a series, an episode", "Rechercher un film, une série, un épisode") \
   X(PlayFromStart, "From the start", "Depuis le début") \
-  X(WelcomeServer, "First, the address of your Jellyfin server.", "Pour commencer, l'adresse de votre serveur Jellyfin.") \
-  X(WelcomeAccount, "Sign in to see your films and series.", "Connectez-vous pour voir vos films et vos séries.") \
+  X(SetupWelcome, "Welcome", "Bienvenue") \
+  X(SetupLanguage, "Watch your Jellyfin server on this console. First, your language:", "Votre serveur Jellyfin sur cette console. D'abord, votre langue :") \
+  X(SetupServer, "Your server", "Votre serveur") \
+  X(SetupSearching, "Looking for Jellyfin servers on your network...", "Recherche des serveurs Jellyfin de votre réseau...") \
+  X(SetupFound, "Choose your server, or enter its address.", "Choisissez votre serveur, ou entrez son adresse.") \
+  X(SetupNoneFound, "No server answered on your network. Enter its address, as in a web browser.", "Aucun serveur n'a répondu sur votre réseau. Entrez son adresse, comme dans un navigateur.") \
+  X(SetupOffline, "The console is not connected. See Settings > Network Settings in the console's menu.", "La console n'est pas connectée. Voir Paramètres > Paramètres réseau dans le menu de la console.") \
+  X(SetupType, "Enter an address", "Entrer une adresse") \
+  X(SetupTypeHint, "For example jellyfin.example.com or 192.168.1.20:8096", "Par exemple jellyfin.exemple.fr ou 192.168.1.20:8096") \
+  X(SetupSearchAgain, "Search again", "Relancer la recherche") \
+  X(SetupPlain, "(not encrypted: local network only)", "(non chiffré : réseau local seulement)") \
+  X(SetupChecking, "Checking", "Vérification de") \
+  X(SetupFailed, "It did not work", "Ça n'a pas marché") \
+  X(SetupReach, "Check the address, and that the server is on.", "Vérifiez l'adresse, et que le serveur est allumé.") \
+  X(SetupMaybePlain, "This server may not use encryption.", "Ce serveur n'utilise peut-être pas de chiffrement.") \
+  X(SetupUsePlain, "Connect without encryption", "Se connecter sans chiffrement") \
+  X(SetupSignIn, "Sign in", "Connexion") \
+  X(SetupQuickHint, "With a code to enter on your phone or computer. Nothing to type here.", "Avec un code à entrer sur votre téléphone ou ordinateur. Rien à taper ici.") \
+  X(SetupPassword, "User name and password", "Nom d'utilisateur et mot de passe") \
+  X(SetupPasswordHint, "With the console's keyboard. The password is not kept.", "Avec le clavier de la console. Le mot de passe n'est pas conservé.") \
+  X(SetupOther, "Another server", "Un autre serveur") \
+  X(SetupCode1, "Open Jellyfin on a phone or a computer.", "Ouvrez Jellyfin sur un téléphone ou un ordinateur.") \
+  X(SetupCode2, "In your profile, choose Quick Connect.", "Dans votre profil, choisissez Quick Connect.") \
+  X(SetupCode3, "Enter this code.", "Entrez ce code.") \
+  X(SetupWaiting, "Waiting for the code...", "En attente du code...") \
+  X(SetupReady, "All set", "C'est prêt") \
+  X(SetupStart, "Start", "Commencer") \
+  X(SetupKeyCross, "open, play, pause", "ouvrir, lire, mettre en pause") \
+  X(SetupKeyCircle, "go back, stop a film", "revenir, arrêter un film") \
+  X(SetupKeyTriangle, "search; during a film, languages and subtitles", "rechercher ; pendant un film, langues et sous-titres") \
+  X(SetupKeyArrows, "move; during a film, 10 seconds back or forward", "se déplacer ; pendant un film, reculer ou avancer de 10 s") \
+  X(SetupKeyStart, "settings", "réglages") \
   X(ResumeAt, "Resume at", "Reprendre à") \
   X(HintResume, "Resume", "Reprendre") \
   X(HintPause, "Pause", "Pause") \

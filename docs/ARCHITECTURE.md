@@ -6,6 +6,7 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
         v                          v
               core/App  ----> DrawList ----> RsxRenderer | SoftRenderer
               |   |  \-> ui/Browser (home, libraries, series, film page, search)
+              |   |  \-> ui/Setup (first launch, sign-in)
      Config <-+   |   +-> Input
                   v
               JobQueue (disk thread)    -> storage, settings, log
@@ -38,6 +39,9 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
   one `MediaQuery` at a time goes to `Online`; the answer comes back as a `MediaPage`, given to the screen
   that asked for it. Opening or closing a screen cancels the request in progress. It draws and decides;
   playing, typing and settings are wishes it returns to `App`.
+- **First launch:** `Setup` stands in for `Browser` while nobody is signed in: language, server, account. Like
+  it, it returns wishes to `App`; it starts `Online` actions itself, one at a time, and leaves a screen only
+  on their result. `Online::discover` finds local servers and is cancelled by the next action.
 - **Large libraries:** the server gives the total, and items come by pages of 100 around the selection.
   Six pages at most stay in memory, whatever the size of the library.
 - **Home page:** up to 8 libraries of recent additions, each its own request. The raw answers are kept in

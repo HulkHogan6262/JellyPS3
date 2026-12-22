@@ -7,11 +7,12 @@
 #include "cache/image_loader.h"
 #include "core/job_queue.h"
 #include "jellyfin/api.h"
+#include "network/discovery.h"
 #include "jellyfin/subtitles.h"
 #include "player/byte_queue.h"
 #include "tls/cipher_speed.h"
 
-enum Activity { kActNone, kActCheck, kActRestore, kActSignIn, kActQuickConnect, kActSignOut, kActMeasure, kActBrowse, kActPlay };
+enum Activity { kActNone, kActCheck, kActRestore, kActSignIn, kActQuickConnect, kActSignOut, kActMeasure, kActBrowse, kActPlay, kActDiscover };
 
 // What the interface wants to show next.
 struct MediaQuery {
@@ -75,6 +76,8 @@ struct OnlineState {
   ApiResult check;
   ServerInfo info;
 
+  std::vector<FoundServer> found;  // by discover(), as they answer
+
   bool signed_in = false;
   bool verified = false;   // the server accepted the token since start-up
   std::string user_name;
@@ -100,6 +103,7 @@ class Online : public ImageSource {
   // A new address signs out: a token is only valid, and only safe, on its own server.
   bool set_server(const std::string& url);
   bool check();
+  bool discover(const char* address = "255.255.255.255", int port = kDiscoveryPort);  // servers of the local network
   bool sign_in(const std::string& user, std::string password);  // the password is wiped, never stored
   bool quick_connect();
   bool sign_out();
@@ -131,6 +135,8 @@ class Online : public ImageSource {
   static void job_image(void* self);
   bool begin(Activity what);
   void finish(const ApiResult& account);
+  void run_discover();
+  static bool on_answer(void* self, const std::string& answer);
   void run_check(JellyfinApi* api);
   void run_restore(JellyfinApi* api);
   void run_sign_in(JellyfinApi* api);
@@ -188,7 +194,8 @@ class Online : public ImageSource {
   platform::Mutex mutex_;      // guards what follows
   OnlineState state_;
   Session session_;
-  std::string user_, password_;
+  std::string user_, password_, ask_address_;
+  int ask_port_ = 0;
   MediaQuery query_;
   std::vector<MediaPage> pages_;
   std::string item_;

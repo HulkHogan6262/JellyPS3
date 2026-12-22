@@ -38,6 +38,11 @@ struct NetworkInfo {
   char address[16];  // IPv4, empty when unknown
 };
 NetworkInfo network_info();
+// Sends `question` by UDP, twice as it may get lost, and hands over what comes back, or an empty
+// string from time to time, until `wait_ms`
+// have passed or `heard` returns false. `address` may be "255.255.255.255": the whole local network.
+bool udp_ask(const char* address, int port, const std::string& question, uint32_t wait_ms,
+             bool (*heard)(void* arg, const std::string& answer), void* arg);
 
 // "fr", "en"... from the system settings.
 const char* system_language();

@@ -11,7 +11,7 @@ firmware's own TLS library is not used: it stops at old protocol versions.
 | Chain, dates and host name always verified, no switch to turn it off | `http_client.cpp` |
 | RSA keys of at least 2048 bits, SHA-2 signatures | mbedTLS profile set by curl |
 | No random source, no HTTPS | `src/tls/mbedtls_platform.cpp` |
-| Plain HTTP only if the user typed `http://`, and only to a private address, checked on the real address after name resolution | `on_connected` |
+| Plain HTTP only if the user typed `http://` or chose an address shown as not encrypted, and only to a private address, checked on the real address after name resolution | `on_connected` |
 | https never redirects to http; other protocols are not compiled in | `curl_config.h` |
 | `Authorization` is dropped when a redirect changes host, port or scheme | curl, checked by a test |
 | A request with a body never follows a redirect: it may hold a password | `perform` |
@@ -21,6 +21,14 @@ Each one has a test in `tests/net` or `tests/test_utils.cpp`, run on the PC with
 as a PS3 program in RPCS3.
 
 "Private address" includes 100.64.0.0/10, used by NetBird and Tailscale.
+
+## Finding local servers
+
+`network/discovery` asks "Who is JellyfinServer?" to 255.255.255.255 on UDP port 7359, as Jellyfin's own
+applications do, only while the first-launch screens are shown. Anyone on the local network can
+answer, with any name: answers only fill a list that shows the address, nothing is contacted before
+the user chooses, and the usual rules then apply. A server in a container without the host's network, or
+on another subnet, does not hear the question: its address must be typed.
 
 ## Session
 

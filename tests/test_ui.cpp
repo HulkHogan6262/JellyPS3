@@ -173,6 +173,24 @@ TEST(app_server_address) {
   App app;
   app.start(DisplayInfo());
   CHECK(app.online().state().server == "https://127.0.0.1:1/jelly");
+  uint64_t t = 1;
+  const auto until = [&](Setup::Step step) {
+    for (int i = 0; i < 1000 && app.setup().step() != step; i++) {
+      app.update(pad(0), t += 16000);
+      platform::sleep_us(5000);
+    }
+    return app.setup().step() == step;
+  };
+  CHECK(until(Setup::kFailed));  // known server, nobody there
+  app.update(pad(kCircle), t += 16000);
+  CHECK(until(Setup::kServer));
+  app.update(pad(kStart), t += 16000);
+  CHECK(app.in_settings());
+  for (int i = 0; i < 1000 && !app.set_server("127.0.0.1:1/other"); i++) platform::sleep_us(5000);
+  app.update(pad(0), t += 16000);
+  app.update(pad(kCircle), t += 16000);  // an address given in the settings is not asked again
+  CHECK(!app.in_settings() && until(Setup::kFailed));
+  CHECK(app.online().state().server == "https://127.0.0.1:1/other");
 }
 
 TEST(draw_list_clip_and_wrap) {
@@ -200,4 +218,50 @@ TEST(draw_list_clip_and_wrap) {
   CHECK(lines.size() == 3 && lines[0].compare(0, 7, "One two") == 0 && lines[2].substr(lines[2].size() - 3) == "...");
   for (const std::string& s : lines) CHECK(l.text_width(kFontSmall, s) <= 120);
   CHECK(l.wrap(kFontSmall, "", 120, 3).empty() && l.wrap(kFontSmall, "Incomprehensibilities", 60, 3).size() == 1);
+}
+
+// Without a server nor an answer: every screen up to the failure, and back.
+TEST(setup_first_steps) {
+  FontAtlas atlas;
+  CHECK(build_atlas(&atlas, 1));
+  DrawList list(atlas);
+  Online online;
+  OnlineState net;
+  Setup s;
+  Setup::Context c = {kEnglish, &net, false, true, 0, [](Language, const ApiResult&) { return std::string("reason"); }};
+  const auto step = [&](uint32_t hit) {
+    const Setup::Wish w = s.update(hit, hit & (kUp | kDown), c, &online);
+    list.clear();
+    s.draw(&list, c);
+    bool inside = list.vertices().size() > 100;
+    for (const Vertex& p : list.vertices()) inside = inside && p.x >= -0.01f && p.x <= kLayoutW + 0.01f && p.y >= -0.01f && p.y <= kLayoutH + 0.01f;
+    CHECK(inside);
+    return w;
+  };
+  s.start(true);
+  CHECK(step(0) == Setup::kNothing && s.step() == Setup::kWelcome);
+  CHECK(step(kDown) == Setup::kLanguage && s.language() == kFrench);
+  c.lang = kFrench;
+  CHECK(step(kCross) == Setup::kNothing && s.step() == Setup::kServer);
+  CHECK(step(kCross) == Setup::kAskAddress);
+  // A server found meanwhile goes above, and the choice made by the user does not change.
+  step(kDown);
+  net.found.push_back({"http://192.168.1.2:8096", "a", "Salon"});
+  CHECK(step(0) == Setup::kNothing && step(kCross) == Setup::kAskAddress);
+  step(kUp);
+  CHECK(step(kCross) == Setup::kNothing && s.step() == Setup::kCheck && s.address() == "http://192.168.1.2:8096");
+  CHECK(step(0) == Setup::kUseServer);
+  s.server_set(false);
+  CHECK(step(0) == Setup::kNothing && s.step() == Setup::kFailed);
+  // Only the address can be changed: trying again makes no sense.
+  CHECK(step(kCross) == Setup::kAskAddress);
+  CHECK(step(kCircle) == Setup::kNothing && s.step() == Setup::kServer);
+  CHECK(step(kStart) == Setup::kSettings);
+  s.signed_in(true);
+  CHECK(s.active() && step(0) == Setup::kNothing && s.step() == Setup::kReady);
+  step(kCross);
+  CHECK(!s.active());
+  s.start(false);
+  s.signed_in(true);
+  CHECK(!s.active());  // someone who knows the application goes straight home
 }

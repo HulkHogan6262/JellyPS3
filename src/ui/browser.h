@@ -83,7 +83,6 @@ class Browser {
   std::string number_of(const MediaItem& i) const;
   std::string shelf_title(const Shelf& s) const;
   void approach(float* value, float target) const;
-  void draw_welcome(DrawList* l);
   void draw_home(DrawList* l);
   void draw_grid(DrawList* l);
   void draw_series(DrawList* l);

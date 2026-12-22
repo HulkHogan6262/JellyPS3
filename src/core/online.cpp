@@ -81,11 +81,11 @@ void Online::job_stop(void* self) {
 bool Online::begin(Activity what) {
   {
     platform::Lock lock(mutex_);
-    if (state_.activity != kActNone || state_.server.empty() || stopping_) return false;
+    if (state_.activity != kActNone || (state_.server.empty() && what != kActDiscover) || stopping_) return false;
     state_.activity = what;
     image_cancel_ = true;
     if (what == kActPlay) state_.playback = ApiResult();
-    else if (what != kActCheck && what != kActBrowse) state_.account = ApiResult();
+    else if (what != kActCheck && what != kActBrowse && what != kActDiscover) state_.account = ApiResult();
     state_.code.clear();
   }
   cancel_ = false;
@@ -239,7 +239,7 @@ void Online::adopt(const Session& s) {
 void Online::finish(const ApiResult& r) {
   platform::Lock lock(mutex_);
   if (state_.activity == kActPlay) state_.playback = r;
-  else if (state_.activity != kActCheck && state_.activity != kActBrowse) state_.account = r;
+  else if (state_.activity != kActCheck && state_.activity != kActBrowse && state_.activity != kActDiscover) state_.account = r;
   state_.code.clear();
   state_.activity = kActNone;
 }
@@ -281,6 +281,7 @@ void Online::job_run(void* self) {
   JellyfinApi api(o->client_, server, o->device_id_, &o->cancel_);
   switch (what) {
     case kActCheck: o->run_check(&api); break;
+    case kActDiscover: o->run_discover(); break;
     case kActRestore: o->run_restore(&api); break;
     case kActSignIn: o->run_sign_in(&api); break;
     case kActQuickConnect: o->run_quick_connect(&api); break;
@@ -304,6 +305,40 @@ void Online::job_run(void* self) {
     }
     default: o->finish(ApiResult()); break;
   }
+}
+
+bool Online::discover(const char* address, int port) {
+  {
+    platform::Lock lock(mutex_);
+    if (state_.activity != kActNone) return false;
+    ask_address_ = address;
+    ask_port_ = port;
+    state_.found.clear();
+  }
+  return begin(kActDiscover);
+}
+
+bool Online::on_answer(void* self, const std::string& answer) {
+  Online* o = static_cast<Online*>(self);
+  FoundServer s;
+  if (!answer.empty() && read_discovery_answer(answer, &s)) {
+    platform::Lock lock(o->mutex_);
+    add_server(s, &o->state_.found);
+  }
+  return !o->cancel_;
+}
+
+void Online::run_discover() {
+  std::string address;
+  int port;
+  {
+    platform::Lock lock(mutex_);
+    address = ask_address_;
+    port = ask_port_;
+  }
+  const bool sent = platform::udp_ask(address.c_str(), port, kDiscoveryQuestion, 3000, on_answer, this);
+  LOGI("local servers: %d found%s", int(state().found.size()), sent ? "" : ", the question could not be sent");
+  finish(ApiResult());
 }
 
 void Online::run_check(JellyfinApi* api) {

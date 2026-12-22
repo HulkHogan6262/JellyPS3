@@ -1,5 +1,6 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <dirent.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -77,6 +78,46 @@ bool sync_file(FILE* f) { return fflush(f) == 0 && fsync(fileno(f)) == 0; }
 bool net_start() { return true; }
 void net_stop() {}
 // The address a packet would leave from. Connecting a datagram socket sends nothing.
+bool udp_ask(const char* address, int port, const std::string& question, uint32_t wait_ms,
+             bool (*heard)(void*, const std::string&), void* arg) {
+  const int s = socket(AF_INET, SOCK_DGRAM, 0);
+  if (s < 0) return false;
+  int on = 1;
+  setsockopt(s, SOL_SOCKET, SO_BROADCAST, &on, sizeof on);
+  struct sockaddr_in to;
+  memset(&to, 0, sizeof to);
+  to.sin_family = AF_INET;
+  to.sin_port = htons(uint16_t(port));
+  to.sin_addr.s_addr = inet_addr(address);
+  const uint64_t start = time_us();
+  bool sent = false, more = true;
+  int times = 0;
+  std::string buffer;
+  while (more) {
+    const uint64_t passed = (time_us() - start) / 1000;
+    if (passed >= wait_ms) break;
+    if (times < 2 && passed >= uint64_t(times) * 500) {
+      times++;
+      sent = sendto(s, question.data(), question.size(), 0, reinterpret_cast<struct sockaddr*>(&to), sizeof to) == ssize_t(question.size()) || sent;
+    }
+    struct pollfd p;
+    memset(&p, 0, sizeof p);
+    p.fd = s;
+    p.events = POLLIN;
+    // Short, for `heard` to be able to stop it: it is also called with nothing.
+    std::string answer;
+    if (poll(&p, 1, 50) > 0) {
+      buffer.resize(2048);
+      const ssize_t n = recvfrom(s, &buffer[0], buffer.size(), MSG_DONTWAIT, nullptr, nullptr);
+      if (n > 0) answer = buffer.substr(0, size_t(n));
+      else sleep_us(20000);  // an error must not make this loop spin
+    }
+    more = heard(arg, answer);
+  }
+  close(s);
+  return sent;
+}
+
 NetworkInfo network_info() {
   NetworkInfo out;
   memset(&out, 0, sizeof out);

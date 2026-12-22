@@ -77,6 +77,7 @@ void App::start(const DisplayInfo& display) {
                      data_path("cache/index/posters.idx"), cache_limit(), &online_))
     LOGE("cannot start the image thread");
   net_ = online_.state();
+  if (!net_.signed_in) setup_.start(net_.server.empty());
   started_ = true;
   save();
   check_storage();
@@ -142,7 +143,9 @@ void App::text_unavailable(uint32_t error) { keyboard_error_ = error; }
 
 void App::text_entered(bool accepted, const std::string& text) {
   if (!accepted) return;
-  if (text_.kind == TextRequest::kUrl) {
+  if (text_.kind == TextRequest::kUrl && !settings_ && setup_.active()) {
+    if (!text.empty()) setup_.typed(text);
+  } else if (text_.kind == TextRequest::kUrl) {
     if (set_server(text)) online_.check();
   } else if (text_.kind == TextRequest::kName) {
     if (text.empty()) return;
@@ -219,10 +222,31 @@ void App::update(const PadState& pad, uint64_t now) {
   net_ = online_.state();
   if (net_.signed_in && !was_signed_in) {
     browser_.reset();  // perhaps someone else
+    setup_.signed_in(!settings_);
     if (tab_ == kTabAccount) settings_ = false;  // signing in is what the tabs were opened for
+  } else if (!net_.signed_in && (was_signed_in || !setup_.active())) {
+    setup_.start(net_.server.empty());
   }
   if (settings_) {
     update_settings(hit, nav);
+  } else if (setup_.active()) {
+    if (!net_.server.empty() && net_.server != setup_server_ && setup_settings_) setup_.server_changed();
+    setup_settings_ = false;
+    switch (setup_.update(hit, nav, setup_context(), &online_)) {
+      case Setup::kLanguage:
+        set_language(setup_.language());
+        save();
+        break;
+      case Setup::kAskAddress: ask(TextRequest::kUrl, kStrSetupTypeHint, setup_.address()); break;
+      case Setup::kUseServer: setup_.server_set(set_server(setup_.address())); break;
+      case Setup::kAskName: ask(TextRequest::kName, kStrAccNameTitle, user_typed_); break;
+      case Setup::kSettings:
+        settings_ = setup_settings_ = true;
+        setup_server_ = net_.server;
+        tab_ = net_.server.empty() ? kTabNetwork : kTabAccount;
+        break;
+      default: break;
+    }
   } else {
     switch (browser_.update(hit, nav, net_, &online_)) {
       case Browser::kPlay:
@@ -241,7 +265,6 @@ void App::update(const PadState& pad, uint64_t now) {
       case Browser::kSearch: ask(TextRequest::kSearch, kStrSearchTitle, ""); break;
       case Browser::kSettings:
         settings_ = true;
-        if (!net_.signed_in) tab_ = net_.server.empty() ? kTabNetwork : kTabAccount;
         break;
       default: break;
     }
@@ -896,6 +919,17 @@ void App::draw_film(DrawList* l) {
   draw_hints(l, hints, 6);
 }
 
+Setup::Context App::setup_context() const {
+  Setup::Context c;
+  c.lang = lang_;
+  c.net = &net_;
+  c.connected = !net_info_us_ || net_info_.connected;  // not known yet: no false alarm
+  c.can_type = display_.text_input;
+  c.keyboard_error = keyboard_error_;
+  c.error_text = api_error;
+  return c;
+}
+
 void App::draw_all(DrawList* l) {
   if (watching_) {
     draw_film(l);
@@ -904,6 +938,10 @@ void App::draw_all(DrawList* l) {
   if (player_.active()) {
     l->round_rect(kMarginX, 640, 640, 44, 10, rgb(0x0B0A14, 0.75f));
     l->text(kFontSmall, kMarginX + 18, 649, player_.waiting() ? std::string(t(kStrVidRunning)) : play_counts(), kText);
+    return;
+  }
+  if (!settings_ && setup_.active()) {
+    setup_.draw(l, setup_context());
     return;
   }
   if (!settings_) {

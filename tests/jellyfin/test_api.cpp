@@ -534,13 +534,47 @@ TEST(api_interface) {
   DisplayInfo display;
   display.text_input = true;
   display.image_memory = images.data();
+  remove(data_path("config/settings.cfg").c_str());
+  remove(data_path("config/session.cfg").c_str());
   app.start(display);
   for (int i = 0; i < 1000 && app.online().state().activity != kActNone; i++) d.frame(0);
-  CHECK(app.set_server(server()));
+  // As someone who has just installed it.
+  const auto reach = [&](Setup::Step step) {
+    for (int i = 0; i < 5000 && app.setup().step() != step; i++) d.frame(0);
+    return app.setup().step() == step;
+  };
+  const auto type = [&](TextRequest::Kind kind, const std::string& text) {
+    TextRequest q;
+    const bool asked = app.take_text_request(&q) && q.kind == kind;
+    app.text_entered(true, text);
+    return asked;
+  };
+  CHECK(reach(Setup::kWelcome));
   d.press(kCross);
-  CHECK(app.in_settings() && app.tab() == App::kTabAccount);
-  CHECK(app.online().sign_in(kUser, kPassword));
-  CHECK(d.arrive(MediaQuery::kHome, 1) && !app.in_settings());  // home by itself, once signed in
+  CHECK(reach(Setup::kServer));
+  for (int i = 0; i < 50; i++) d.frame(0);
+  while (app.online().state().activity == kActDiscover) d.frame(0);
+  for (size_t i = 0; i < app.online().state().found.size(); i++) d.press(kDown);  // real servers of this network
+  d.press(kCross);
+  CHECK(type(TextRequest::kUrl, "127.0.0.1:1") && reach(Setup::kFailed));
+  d.press(kDown);  // the first choice is to do without encryption, the second to try again
+  d.press(kDown);
+  d.press(kCross);
+  // The test server has no TLS: found out, then accepted by the user.
+  CHECK(type(TextRequest::kUrl, server().substr(7)) && reach(Setup::kFailed));
+  d.press(kCross);
+  CHECK(reach(Setup::kSignIn) && app.online().state().server == server());
+  d.press(kCross);
+  for (int i = 0; i < 1000 && app.online().state().code.empty(); i++) d.frame(0);
+  CHECK(app.online().state().code.size() == 6);
+  d.press(kCircle);
+  for (int i = 0; i < 1000 && app.online().state().activity != kActNone; i++) d.frame(0);
+  d.press(kDown);
+  d.press(kCross);
+  CHECK(type(TextRequest::kName, kUser) && type(TextRequest::kPassword, kPassword));
+  CHECK(reach(Setup::kReady));
+  d.press(kCross);
+  CHECK(d.arrive(MediaQuery::kHome, 1) && !app.in_settings() && !app.setup().active());
 
   d.press(kCross);  // Films
   CHECK(d.arrive(MediaQuery::kList, 2));

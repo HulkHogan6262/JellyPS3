@@ -248,7 +248,7 @@ const MediaItem* Browser::selected(const Screen& s) {
 Browser::Wish Browser::update(uint32_t hit, uint32_t nav, const OnlineState& net, Online* online) {
   if (!net.signed_in) {
     if (depth() > 1 || !top().shelves.empty() || top().loaded || top().failed) reset();
-    return hit & (kCross | kStart) ? kSettings : kNothing;
+    return kNothing;
   }
   MediaPage page;
   while (online->take_page(&page)) receive(&page);
@@ -450,16 +450,6 @@ void Browser::draw_status(DrawList* l, float x, float y) {
   const bool loading = !top().loaded || (paged(top()) && top().total < 0 && !(top().query.kind == MediaQuery::kSeries && top().seasons.empty()));
   const bool search = top().query.kind == MediaQuery::kList && top().query.list.kind == MediaList::kSearch;
   l->text(kFontBody, x, y, t(loading ? kStrPlayWait : search ? kStrNoResult : kStrNothing), kMuted);
-}
-
-void Browser::draw_welcome(DrawList* l) {
-  const float w = l->text_width(kFontHero, JELLYPS3_NAME);
-  l->text(kFontHero, kLayoutW / 2, 190, JELLYPS3_NAME, kText, kAlignCenter);
-  l->gradient_h((kLayoutW - w) / 2, 278, w, 5, kViolet, kBlue);
-  l->text(kFontBody, kLayoutW / 2, 304, t(kStrTagline), kMuted, kAlignCenter);
-  l->text(kFontBody, kLayoutW / 2, 420, t(c_->net->server.empty() ? kStrWelcomeServer : kStrWelcomeAccount), kText, kAlignCenter);
-  const Hint hints[] = {{t(kStrBtnCross), t(kStrHintContinue), true}};
-  draw_hints(l, hints, 1);
 }
 
 void Browser::draw_home(DrawList* l) {
@@ -698,8 +688,7 @@ void Browser::draw(DrawList* l, const Context& c) {
   dt_ = last_us_ ? (now - last_us_) / 1e6f : 1;
   last_us_ = now;
   draw_background(l);
-  if (!c.net->signed_in) draw_welcome(l);
-  else if (kind() == MediaQuery::kHome) draw_home(l);
+  if (kind() == MediaQuery::kHome) draw_home(l);
   else if (kind() == MediaQuery::kList) draw_grid(l);
   else if (kind() == MediaQuery::kSeries) draw_series(l);
   else draw_details(l);

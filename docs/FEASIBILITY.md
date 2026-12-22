@@ -203,3 +203,13 @@ Version 0.9.3, reported as good on the HEN console, without details by item. Not
     step, also after a move. The film must not stop meanwhile.
 41. Picture subtitles (PGSSUB, DVDSUB): the film starts again with them. RPCS3 checks used text only.
 42. A converted film in 1080p, then in 720p: note how long each takes to start.
+
+Version 0.9.4, not done yet. To see the first launch again, sign out and delete `config/settings.cfg`
+and `config/session.cfg` in USRDIR by FTP, the application being closed:
+
+43. First launch: language, then "Your server". Note whether your server is found by itself: the broadcast was
+    only checked in RPCS3, whose network is the PC's.
+44. A wrong address: the reason is shown, and the address can be changed.
+45. Quick Connect with the code, up to "All set", then the home page.
+46. Settings, Account, sign out, then Circle: the sign-in screen comes back without asking for the server.
+47. Network cable unplugged at the first launch: the screen says that the console is not connected.

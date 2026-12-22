@@ -191,6 +191,24 @@ Handler.ports = ports
 (data / "tmp").mkdir(parents=True, exist_ok=True)
 (data / "tmp/net-ca.pem").write_bytes((work / "ca.pem").read_bytes())
 (data / "tmp/net-stranger.pem").write_bytes((work / "stranger.pem").read_bytes())
+answerer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+answerer.bind(("127.0.0.1", 0))
+ports["discovery"] = answerer.getsockname()[1]
+
+
+def discovery():  # the first question is lost; then nonsense comes before the answers
+    asked = 0
+    while True:
+        question, who = answerer.recvfrom(200)
+        asked += 1
+        if question != b"Who is JellyfinServer?" or asked % 2:
+            continue
+        for a in (b"\x00\xff{", b'{"Address":"http://192.168.1.2:8096","Id":"a","Name":"Salon"}',
+                  b'{"Address":"http://192.168.1.2:8096","Id":"a","Name":"Salon"}', b'{"Address":"https://jelly.example.org","Id":"b","Name":"B"}'):
+            answerer.sendto(a, who)
+
+
+threading.Thread(target=discovery, daemon=True).start()
 (data / "tmp/net-test.cfg").write_text("".join(f"{k} {v}\n" for k, v in ports.items()))
 if os.environ.get("JELLYPS3_APP"):
     (data / "config").mkdir(exist_ok=True)

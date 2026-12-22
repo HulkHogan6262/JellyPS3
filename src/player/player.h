@@ -1,4 +1,5 @@
-// Plays a transport stream: reading and decoding on its own thread, pictures handed to the
+// Plays a transport stream: one thread reads it and decodes the sound, another decodes the
+// pictures, which are handed to the
 // interface at the pace of the sound, or of the system clock when there is none.
 #pragma once
 #include <atomic>
@@ -9,7 +10,9 @@
 #include "player/audio_queue.h"
 #include "player/byte_queue.h"
 #include "player/frame_queue.h"
+#include "player/limiter.h"
 #include "player/ts_demux.h"
+#include "player/unit_queue.h"
 
 class Player : private TsSink {
  public:
@@ -36,12 +39,15 @@ class Player : private TsSink {
   bool begin(int level, void* memory, size_t size);
   bool ready(uint64_t now_us);
   static void thread_main(void* self);
+  static void video_main(void* self);
   void run();
+  void run_video();
   bool on_video(std::string* data, uint64_t pts) override;
   bool on_audio(std::string* data, uint64_t pts) override;
   uint64_t time(uint64_t pts);  // on the playback's own scale
 
   FrameQueue queue_;
+  UnitQueue units_;
   AudioQueue audio_;
   std::unique_ptr<AudioOutput> output_;
   platform::Thread thread_;
@@ -59,13 +65,13 @@ class Player : private TsSink {
   uint64_t clock_us_ = 0, clock_pts_ = 0;
   uint64_t clock(uint64_t now_us) const;
 
-  // Player thread.
+  // Reading thread.
   std::unique_ptr<VideoDecoder> decoder_;
   AudioDecoder audio_decoder_;
   bool audio_open_ = false;
   std::vector<float> samples_;
-  std::string units_[VideoDecoder::kQueue + 1];  // the decoder reads them after decode() returns
-  unsigned unit_ = 0;
+  Limiter limiter_;
+  platform::Thread video_thread_;
   bool have_first_ = false;
   uint64_t first_pts_ = 0, offset_ = 0, end_ = 0;
   std::atomic<uint32_t> last_ms_{0};  // end of the stream, once decoded_

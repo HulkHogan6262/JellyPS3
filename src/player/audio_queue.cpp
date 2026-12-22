@@ -105,7 +105,10 @@ bool AudioQueue::clock(uint64_t now, uint64_t* pts) const {
 
 void AudioQueue::skip_missing() {
   platform::Lock lock(mutex_);
-  if (!count_) skipping_ = true;
+  if (count_ || skipping_) return;
+  skipping_ = true;
+  if (!starved_) underruns_++;  // heard as a cut like any other
+  starved_ = true;
 }
 
 bool AudioQueue::low() const {

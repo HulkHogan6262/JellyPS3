@@ -147,9 +147,14 @@ Version 0.6.0, done on the HEN console, in step and without gaps:
 16. Video tab, Square: a steady tone, and a beep at the same time as the white flash, each second.
     A very short click when the clip starts again is expected. Note the three counters.
 
-Version 0.7.0, not done yet:
+Version 0.7.0, playback works on the HEN console, with cut and saturated sound:
 
 17. Films tab: the list appears; up, down, L2 and R2 move in it. Accents are displayed.
 18. Cross plays an H.264 film for a few minutes: note the time before the first picture, then the
     counters after Circle. The list answers again at once.
 19. The same with a HEVC film, and with an episode.
+
+Version 0.7.1, not done yet:
+
+20. The same films as in 17 to 19: sound without cuts or saturation, and no picture dropped by the
+    decoding of 5.1.

@@ -34,6 +34,10 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
 - **Sound:** the player's thread decodes to 48 kHz stereo into `AudioQueue` (2 s). `AudioOutput`, on a
   high-priority thread, takes 256 samples every 5.3 ms. The queue is the clock of the playback: it says
   what is being heard, and stands still if sound is missing. Without sound, the system clock is used.
+- **Two threads per playback:** one reads the stream and decodes the sound up to 2 s ahead, the other
+  decodes the pictures from `UnitQueue`. With a single one, sound that comes after its pictures in the
+  stream (up to 19 pictures later was measured) could not be reached while the picture queue was full.
+- **Mix to stereo:** on the console. The server doubles the volume when it mixes 5.1 down, which clips.
 - **Playback from the server:** the network thread writes to `ByteQueue` (16 MB), the player's thread
   reads from it. A full queue slows the download down. The network thread does nothing else meanwhile.
   To stop: cancel the queue first, as both threads may be waiting on it.

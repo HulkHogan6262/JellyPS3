@@ -7,6 +7,7 @@
 #include "player/audio_queue.h"
 #include "player/byte_queue.h"
 #include "player/h264.h"
+#include "player/limiter.h"
 #include "player/player.h"
 #include "player/ts_demux.h"
 #include "player/video_decoder.h"
@@ -269,6 +270,27 @@ TEST(video_decoder) {
   }
 }
 
+TEST(limiter_never_clips) {
+  std::vector<float> s(48000 * 2);
+  for (size_t i = 0; i < 48000; i++) {
+    const float loud = i < 24000 ? 3.0f : 0.5f;
+    s[i * 2] = loud * float(sin(i * 0.0288));
+    s[i * 2 + 1] = -s[i * 2] / 2;
+  }
+  const std::vector<float> in = s;
+  Limiter l;
+  l.apply(s.data(), 48000);
+  float top = 0;
+  for (float v : s) top = std::max(top, std::fabs(v));
+  CHECK(top <= 0.981f && top > 0.9f);
+  // Both sides keep their proportion, or the sound would move.
+  CHECK(std::fabs(s[2001] + s[2000] / 2) < 1e-5f);
+  std::vector<float> quiet(in.begin() + 48000, in.end()), same = quiet;
+  Limiter fresh;
+  fresh.apply(quiet.data(), quiet.size() / 2);
+  CHECK(quiet == same);
+}
+
 TEST(audio_queue_skips_missing_sound) {
   static AudioQueue q;
   q.reset();
@@ -318,20 +340,22 @@ TEST(player_waits_for_the_network) {
   stream.cancel();
   p.stop();
 
-  // Sound that ends long before the picture.
+  // Sound that ends before the picture, then nothing for longer than the decoder's own limit.
   std::string cut = clip.substr(0, part);
   for (size_t at = part; at + 188 <= clip.size(); at += 188)
     if (((clip[at + 1] & 0x1F) << 8 | uint8_t(clip[at + 2])) != 0x101) cut.append(clip, at, 188);
   CHECK(cut.size() < clip.size());
   stream.reset();
-  stream.write(cut.data(), cut.size());  // not ended: it must not depend on it
+  stream.write(cut.data(), cut.size());
   CHECK(p.start(&stream, kVideoClips[1].level, &memory[0], memory.size()));
-  const uint64_t end = platform::time_us() + 10000000;
-  while (p.shown() + p.dropped() < 44 && platform::time_us() < end) {
+  const uint64_t begin = platform::time_us();
+  while (!p.finished(platform::time_us()) && platform::time_us() < begin + 25000000) {
+    if (platform::time_us() > begin + 12000000) stream.end();
     p.frame(platform::time_us(), &f);
     platform::sleep_us(5000);
   }
-  CHECK(p.error() == 0 && p.shown() + p.dropped() >= 44);
+  CHECK(p.error() == 0 && p.waits() == 1);
+  CHECK(p.shown() + p.dropped() == 48 && p.dropped() < 4);
   stream.cancel();
   p.stop();
 }

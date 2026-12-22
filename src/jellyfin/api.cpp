@@ -251,11 +251,13 @@ ApiResult JellyfinApi::stream(const Session& session, const std::string& item, c
   }
   // What the console was measured to decode (docs/FEASIBILITY.md). 30 pictures a second
   // leaves the decoder a margin of two.
+  // 5.1 is asked for although the output is stereo: when the server mixes it down it doubles
+  // the volume, which was measured to clip by 10 dB. The console mixes, with a limiter.
   HttpRequest q = request("/Videos/" + item + "/stream.ts?static=false&mediaSourceId=" + item + "&deviceId=" + device_id_ +
                           "&playSessionId=" + play_id +
                           "&videoCodec=h264&profile=high&level=41&maxRefFrames=4&maxVideoBitDepth=8"
                           "&maxWidth=1920&maxHeight=1080&maxFramerate=30&videoBitRate=10000000&deInterlace=true"
-                          "&audioCodec=aac&audioBitRate=192000&maxAudioChannels=2&audioSampleRate=48000&context=Streaming",
+                          "&audioCodec=aac&audioBitRate=384000&maxAudioChannels=6&audioSampleRate=48000&context=Streaming",
                           session.token);
   q.sink = sink;
   q.sink_arg = arg;

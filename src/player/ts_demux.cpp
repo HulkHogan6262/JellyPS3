@@ -72,6 +72,9 @@ bool TsDemuxer::payload(Stream* s, const uint8_t* p, size_t n, bool start) {
       have_pts_ = true;
       last_pts_ = s->pts = t;
     }
+    // Sound tells its size: no need to wait for the next unit, which may come much later.
+    const size_t length = p[4] << 8 | p[5], header = 3 + p[8];
+    s->expected = length > header ? length - header : 0;
     s->started = true;
     n -= 9 + p[8];
     p += 9 + p[8];
@@ -84,7 +87,7 @@ bool TsDemuxer::payload(Stream* s, const uint8_t* p, size_t n, bool start) {
     return true;
   }
   s->data.append(reinterpret_cast<const char*>(p), n);
-  return true;
+  return s->expected && s->data.size() >= s->expected ? deliver(s) : true;
 }
 
 bool TsDemuxer::packet(const uint8_t* p) {

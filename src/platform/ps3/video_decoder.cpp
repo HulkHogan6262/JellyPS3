@@ -73,19 +73,21 @@ class CellDecoder : public VideoDecoder {
       if (e) return e;
       started_ = true;
     }
-    if (sysSemWait(free_, kTimeoutUs) != 0) return kTimeout;
+    if (!wait(free_)) return kTimeout;
     vdecAU au;
     memset(&au, 0, sizeof au);
     au.packet_addr = u32(reinterpret_cast<uintptr_t>(data));
     au.packet_size = u32(size);
     au.pts.low = au.dts.low = u32(pts);
     au.pts.hi = au.dts.hi = u32(pts >> 32);
-    const u64 start = sysGetSystemTime();
+    u64 start = sysGetSystemTime();
     u32 e;
     // Busy although a slot is free: decoded pictures are still waiting to be taken.
     while ((e = vdecDecodeAu(handle_, VDEC_DECODER_MODE_NORMAL, &au)) == VDEC_ERROR_BUSY &&
-           sysGetSystemTime() - start < kTimeoutUs)
+           sysGetSystemTime() - start < kTimeoutUs) {
+      if (held_) start = sysGetSystemTime();
       sysUsleep(500);
+    }
     if (e) sysSemPost(free_, 1);
     return e ? e : error_;
   }
@@ -95,7 +97,7 @@ class CellDecoder : public VideoDecoder {
     started_ = false;
     const u32 e = vdecEndSequence(handle_);
     if (e) return e;
-    return sysSemWait(sequence_done_, kTimeoutUs) != 0 ? kTimeout : error_;
+    return wait(sequence_done_) ? u32(error_) : kTimeout;
   }
 
   void close() override {
@@ -109,6 +111,17 @@ class CellDecoder : public VideoDecoder {
   uint32_t memory() const override { return size_; }
 
  private:
+  // The time during which nobody takes the pictures does not count: the playback may be
+  // waiting for the network.
+  bool wait(sys_sem_t s) {
+    u64 start = sysGetSystemTime();
+    while (sysSemWait(s, 200000) != 0) {
+      if (held_) start = sysGetSystemTime();
+      if (sysGetSystemTime() - start > kTimeoutUs) return false;
+    }
+    return true;
+  }
+
   void release() {
     sysSemDestroy(free_);
     sysSemDestroy(sequence_done_);
@@ -145,7 +158,9 @@ class CellDecoder : public VideoDecoder {
     p.height = info->height;
     p.pts = u64(item->pts[0].hi) << 32 | item->pts[0].low;
     void* buffer = nullptr;
+    held_ = true;
     if (item->attr == VDEC_PICTURE_NORMAL) buffer = output_->picture_buffer(p, p.width * p.height * 3 / 2);
+    held_ = false;
     const s32 e = vdecGetPicture(handle, &format, buffer);  // null: throws it away
     if (buffer && e == 0) output_->picture_done(p, buffer);
     else if (e) error_ = e;
@@ -155,6 +170,7 @@ class CellDecoder : public VideoDecoder {
   u32 handle_ = 0, memory_ = 0, size_ = 0, slots_ = 0;
   sys_sem_t free_ = 0, sequence_done_ = 0;
   bool open_ = false, started_ = false;
+  volatile bool held_ = false;  // a picture is waiting for room in the output
   volatile u32 error_ = 0;
 };
 }  // namespace

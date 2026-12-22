@@ -28,6 +28,8 @@ bool Player::begin(int level, void* memory, size_t size) {
   level_ = level;
   queue_.reset(memory, size);
   audio_.reset();
+  units_.reset();
+  limiter_.reset();
   output_.reset(AudioOutput::create());
   cancel_ = decoded_ = sound_ = false;
   error_ = 0;
@@ -44,6 +46,7 @@ void Player::stop() {
   if (!started_) return;
   cancel_ = true;
   queue_.cancel();
+  units_.cancel();
   audio_.cancel();
   thread_.join();
   output_.reset();
@@ -62,7 +65,9 @@ void Player::run() {
   else error_ = decoder_->open(level_, &queue_);
   // Without sound the pictures still play, on the system clock.
   audio_open_ = !error_ && output_ && output_->start(&audio_) && audio_decoder_.open(AudioDecoder::kAac);
-  if (!error_) {
+  const bool video = !error_ && video_thread_.start("jellyps3-video", video_main, this, 64 * 1024);
+  if (!error_ && !video) error_ = kNoDecoder;
+  if (video) {
     if (stream_) {
       TsDemuxer demuxer(this);
       std::string piece(64 * 1024, 0);
@@ -80,16 +85,30 @@ void Player::run() {
       if (end_ > kMargin) offset_ = end_ - kMargin;
     }
     audio_.end();
-    const uint32_t e = decoder_->flush();
-    if (!error_ && !cancel_) error_ = e;
+    last_ms_ = uint32_t(end_ / 90);
+    units_.end();
+    video_thread_.join();
     decoder_->close();
   }
   if (audio_decoder_.errors()) LOGW("audio: %d damaged frames", audio_decoder_.errors());
   audio_decoder_.close();
   decoder_.reset();
-  for (std::string& u : units_) std::string().swap(u);
-  last_ms_ = uint32_t(end_ / 90);
   decoded_ = true;
+}
+
+void Player::video_main(void* self) { static_cast<Player*>(self)->run_video(); }
+
+void Player::run_video() {
+  std::string units[VideoDecoder::kQueue + 1];  // the decoder reads them after decode() returns
+  uint64_t pts;
+  for (unsigned i = 0; !error_; i = (i + 1) % (VideoDecoder::kQueue + 1)) {
+    std::string().swap(units[i]);
+    if (!units_.pop(&units[i], &pts)) break;
+    error_ = decoder_->decode(reinterpret_cast<const uint8_t*>(units[i].data()), units[i].size(), pts);
+  }
+  if (error_) units_.cancel();
+  const uint32_t e = decoder_->flush();  // here: `units` must outlive it
+  if (!error_ && !cancel_) error_ = e;
 }
 
 uint64_t Player::time(uint64_t pts) {
@@ -107,6 +126,7 @@ bool Player::on_audio(std::string* data, uint64_t pts) {
   samples_.clear();
   audio_decoder_.decode(reinterpret_cast<const uint8_t*>(data->data()), data->size(), &samples_);
   if (samples_.empty()) return true;
+  limiter_.apply(samples_.data(), samples_.size() / 2);
   sound_ = true;
   return audio_.write(samples_.data(), samples_.size() / 2, t);
 }
@@ -115,19 +135,18 @@ bool Player::on_video(std::string* data, uint64_t pts) {
   if (cancel_) return false;
   const uint64_t t = time(pts);
   if (t + kFrame > end_) end_ = t + kFrame;
-  std::string& unit = units_[unit_++ % (VideoDecoder::kQueue + 1)];
-  unit.swap(*data);
-  error_ = decoder_->decode(reinterpret_cast<const uint8_t*>(unit.data()), unit.size(), t);
-  return !error_;
+  return units_.push(data, t);
 }
 
 // Starting with a full queue absorbs the pictures that take longest to decode; a reserve of
 // received data absorbs the slow moments of the network.
 bool Player::ready(uint64_t now) {
   const size_t kReserve = 2 * 1024 * 1024;
-  const uint64_t kPatienceUs = 3000000;  // a light video never fills the reserve; the decoder gives up after 5 s
+  const uint64_t kPatienceUs = 3000000;  // a light video never fills the reserve
   if (decoded_) return true;
-  if (!queue_.filled() && !audio_.full()) return false;
+  // Pictures are ready before their sound is even read: wait for it, or for proof that there is none.
+  const bool sound = (sound_ && !audio_.low()) || units_.full() || units_.ended();
+  if (!(queue_.filled() && sound) && !audio_.full()) return false;
   if (!stream_ || stream_->ended() || stream_->size() >= kReserve) return true;
   if (!full_us_) full_us_ = now;
   return now - full_us_ > kPatienceUs;
@@ -136,7 +155,7 @@ bool Player::ready(uint64_t now) {
 bool Player::frame(uint64_t now_us, FrameQueue::Frame* out) {
   if (!started_) return false;
   if (clock_running_ && stream_ && !decoded_ && !stream_->ended() && stream_->size() < 65536 &&
-      (queue_.empty() || (sound_ && audio_.low()))) {
+      ((queue_.empty() && units_.empty()) || (sound_ && audio_.low()))) {
     clock_pts_ = clock(now_us);
     clock_running_ = false;
     audio_.pause();
@@ -150,7 +169,7 @@ bool Player::frame(uint64_t now_us, FrameQueue::Frame* out) {
     audio_.play();
   }
   if (!clock_set_) return false;
-  if (clock_running_ && sound_ && queue_.filled()) audio_.skip_missing();
+  if (clock_running_ && sound_ && units_.full()) audio_.skip_missing();
   return queue_.present(clock_running_ ? clock(now_us) : clock_pts_, out);
 }
 

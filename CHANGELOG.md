@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1 (unreleased)
+
+- Sound of films no longer cut: a stream carries it well after its pictures, more than the player
+  read ahead. Sound and pictures are now decoded by separate threads. The counter of cuts missed these.
+- Sound of 5.1 films no longer saturated: the console mixes it down, with a limiter, instead of the
+  server, which doubles the volume.
+- An interruption of the network longer than 5 s no longer stops the playback with an error.
+
 ## 0.7.0 (unreleased)
 
 - Films tab: films and episodes of the server, 100 at a time, and their playback. The server sends

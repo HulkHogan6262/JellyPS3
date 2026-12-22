@@ -170,11 +170,11 @@ TEST(api_streams) {
   CHECK(api().sign_in(kUser, kPassword, &s).ok());
   std::vector<VideoItem> v;
   int total = 0;
-  CHECK(api().list_videos(s, 0, 100, &v, &total).ok() && v.size() == 2 && total == 2);
-  if (v.size() != 2) return;
+  CHECK(api().list_videos(s, 0, 100, &v, &total).ok() && v.size() == 3 && total == 3);
+  if (v.size() != 3) return;
   CHECK(v[0].name.compare(0, 7, "Convert") == 0 && v[0].year == 2001 && v[0].seconds == 20);
   std::vector<VideoItem> one;
-  CHECK(api().list_videos(s, 1, 1, &one, &total).ok() && one.size() == 1 && one[0].id == v[1].id && total == 2);
+  CHECK(api().list_videos(s, 1, 1, &one, &total).ok() && one.size() == 1 && one[0].id == v[1].id && total == 3);
   for (int i = 0; i < 2; i++) {
     Units u;
     const std::string id(32, char('a' + i));
@@ -202,9 +202,9 @@ TEST(api_plays_a_film) {
   CHECK(o.start(server(), kDevice));
   settle(&o);
   CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
-  CHECK(o.list_videos(0) && settle(&o).library_total == 2);
+  CHECK(o.list_videos(0) && settle(&o).library_total == 3);
   const std::vector<VideoItem> v = o.videos();
-  if (v.size() != 2) return;
+  if (v.size() != 3) return;
   // Stopped by the user while the server is converting.
   stream.reset();
   CHECK(o.play(v[0].id, &stream) && !o.play(v[1].id, &stream));
@@ -223,16 +223,19 @@ TEST(api_plays_a_film) {
   if (!available) return;
   std::string memory(FrameQueue::kMaxFrames * FrameQueue::kFrameSize, 0);
   Player p;
-  stream.reset();
-  CHECK(o.play(v[0].id, &stream) && p.start(&stream, 41, &memory[0], memory.size()));
-  FrameQueue::Frame f;
-  const uint64_t limit = platform::time_us() + 40000000;
-  while (!p.finished(platform::time_us()) && platform::time_us() < limit) {
-    p.frame(platform::time_us(), &f);
-    platform::sleep_us(8000);
+  for (int i = 0; i < 3; i++) {
+    stream.reset();
+    CHECK(o.play(v[i].id, &stream) && p.start(&stream, 41, &memory[0], memory.size()));
+    FrameQueue::Frame f;
+    const uint64_t limit = platform::time_us() + 40000000;
+    while (!p.finished(platform::time_us()) && platform::time_us() < limit) {
+      p.frame(platform::time_us(), &f);
+      platform::sleep_us(8000);
+    }
+    CHECK(p.error() == 0 && p.has_sound() && p.sound_gaps() == (i == 2) && p.waits() == 0);
+    CHECK(p.shown() + p.dropped() == 480 && p.dropped() < 10);
+    stream.cancel();
+    p.stop();
+    CHECK(settle(&o).library.ok());
   }
-  CHECK(p.error() == 0 && p.has_sound() && p.sound_gaps() == 0);
-  CHECK(p.shown() + p.dropped() == 480 && p.dropped() < 10);
-  p.stop();
-  CHECK(settle(&o).library.ok());
 }

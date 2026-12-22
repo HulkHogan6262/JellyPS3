@@ -27,6 +27,7 @@ class TsDemuxer {
     int pid = -1, counter = -1;
     bool started = false, video = false;
     uint64_t pts = 0;
+    size_t expected = 0;  // size of the unit when its header tells it
     std::string data;
   };
   bool packet(const uint8_t* p);

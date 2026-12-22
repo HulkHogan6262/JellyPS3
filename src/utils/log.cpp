@@ -62,8 +62,8 @@ void log_write(LogLevel level, const char* fmt, ...) {
   if (size_t(n) >= sizeof line) n = sizeof line - 1;
 
   platform::Lock lock(s.queue_lock);
-  fputs(line, stdout);
-  fflush(stdout);
+  // Not through stdout: on the PS3 each thread has its own, with a buffer that is never given back.
+  if (write(STDOUT_FILENO, line, size_t(n)) < 0) {}  // nobody may be listening
   if (s.queue.size() + n > kMaxQueue) s.dropped++;
   else s.queue.append(line, n);
 }

@@ -225,3 +225,8 @@ server that restarts was only simulated in RPCS3. 51 not done yet:
 50. In Jellyfin's dashboard, remove the console from the devices, then open a library: the sign-in screen, with
     the reason.
 51. A film of two hours, or a pause of more than one, without anything odd.
+52. In RPCS3, the system video decoder keeps 16 KB, the stack of its thread, each time it is opened. To know whether
+    a console does too: compare two "left to the process" lines of the log, several playbacks apart.
+
+A full disk was tried on the PC, on a file system of 1 MB: the settings file stays whole, the failure is in the
+log, and saving works again once there is room. Not tried on a console.

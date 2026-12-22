@@ -15,6 +15,7 @@
 #include "utils/file.h"
 #include "utils/text.h"
 #ifdef __PPU__
+#include <malloc.h>
 #include "NotoSans_Regular_ttf.h"
 #include "NotoSans_SemiBold_ttf.h"
 #endif
@@ -796,4 +797,70 @@ TEST(api_server_away) {
   }
   CHECK(d.inside);
   close_http();
+}
+
+// An evening of films, shortened: nothing may be left behind by a playback, a move or a page.
+TEST(api_many_playbacks) {
+#ifdef __PPU__
+  close_http();
+  FontAtlas atlas;
+  CHECK(build_atlas(&atlas));
+  std::string memory(FrameQueue::kMaxFrames * FrameQueue::kFrameSize, 0);
+  std::vector<uint8_t> images(ImageLoader::memory_size());
+  Driver d(atlas);
+  d.real_time = true;
+  App& app = d.app;
+  DisplayInfo display;
+  display.image_memory = images.data();
+  display.picture_memory = &memory[0];
+  display.picture_memory_size = memory.size();
+  remove(data_path("config/settings.cfg").c_str());
+  remove(data_path("config/session.cfg").c_str());
+  app.start(display);
+  const auto until = [&](const std::function<bool()>& what) {
+    const uint64_t limit = platform::time_us() + 15000000;
+    while (platform::time_us() < limit) {
+      if (what()) return true;
+      d.frame(0);
+      FrameQueue::Frame f;
+      if (app.watching()) app.video_frame(&f);
+    }
+    return false;
+  };
+  CHECK(until([&]() { return app.set_server(server()); }));
+  CHECK(until([&]() { return app.online().sign_in(kUser, kPassword); }));
+  CHECK(until([&]() { return app.setup().step() == Setup::kReady; }));
+  d.press(kCross);
+  CHECK(d.arrive(MediaQuery::kHome, 1));
+  d.press(kCross);
+  CHECK(d.arrive(MediaQuery::kList, 2));
+  d.press(kRight);
+  d.press(kRight);  // the long one
+  int used = 0;
+  uint32_t left = 0;
+  const int kTurns = 20, kFirst = 5;
+  for (int i = 0; i < kTurns; i++) {
+    const int before = g_failures;
+    d.press(kCross);
+    CHECK(d.arrive(MediaQuery::kDetails, 3));
+    d.press(kCross);
+    CHECK(until([&]() { return app.watching() && app.player().shown() > 5; }));
+    d.press(kRight);
+    CHECK(until([&]() { return app.player().shown() == 0; }) && until([&]() { return app.player().shown() > 5; }));
+    d.press(kCircle);
+    CHECK(until([&]() { return !app.watching() && app.online().state().activity == kActNone && app.browser().ready(); }));
+    d.press(kCircle);
+    CHECK(d.arrive(MediaQuery::kList, 2));
+    platform::MemoryInfo m;
+    CHECK(platform::memory_info(&m));
+    const int now = int(mallinfo().uordblks);
+    if (i == kFirst) used = now, left = m.available;  // what is kept on purpose is there by now
+    if (i % 5 == 0 || i == kTurns - 1) printf("  turn %d: %d bytes in use, %u KB left to the process\n", i, now, unsigned(m.available / 1024));
+    // RPCS3 loses the stack of the system decoder's thread, 16 KB, each of the two times it is opened.
+    const int turns = i - kFirst, lost = int(left) - int(m.available);
+    if (turns > 0) CHECK(now - used < 4096 && lost <= turns * 2 * 16 * 1024);
+    if (g_failures != before) break;
+  }
+  CHECK(d.inside);
+#endif  // on the PC, there is no decoder, and the sanitizer reports leaks
 }

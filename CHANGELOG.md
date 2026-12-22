@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+- Each playback left about 2 KB of memory behind, through the log. Films opened and moved in twenty times
+  now leave the application's own memory as it was.
+- The log says how much memory is left after each playback.
+
 ## 0.9.5 (unreleased)
 
 - A film whose server goes away waits for it, up to five minutes, and goes on from the same place. Circle

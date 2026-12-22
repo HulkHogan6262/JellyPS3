@@ -58,6 +58,8 @@ void Player::stop() {
   started_ = false;
   LOGI("player: %d pictures shown, %d dropped, sound %d, %d gaps, %d waits, error %08x", shown(), dropped(),
        int(sound_), sound_gaps(), waits_, unsigned(error_));
+  platform::MemoryInfo memory;
+  if (platform::memory_info(&memory)) LOGI("player: %u KB left to the process", unsigned(memory.available / 1024));
 }
 
 void Player::thread_main(void* self) { static_cast<Player*>(self)->run(); }

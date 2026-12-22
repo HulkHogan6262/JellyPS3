@@ -39,6 +39,7 @@ Run `make test` and `make test-ps3` before committing. The version lives in `Mak
 - RPCS3 opens the system keyboard with any settings; a console may refuse them: see `osk.cpp`.
 - `ioPadGetData` returns `len == 0` when nothing changed; keep the previous state.
 - Keep the render target `A8R8G8B8` (see `rsx_renderer.cpp`).
+- Memory read by the RSX (posters, pictures) must not be rewritten for 3 frames after its last use.
 - stdout is fully buffered on the console: `fflush` after `printf`.
 
 ## Style

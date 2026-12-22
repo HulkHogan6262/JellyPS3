@@ -1,5 +1,6 @@
 #include "core/app.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "core/version.h"
@@ -15,6 +16,14 @@ const float kMarginX = 72, kMarginY = 44;  // inside the 5% TV safe area
 const Color kText = rgb(0xF4F2FF), kMuted = rgb(0xA6A2C4), kPanel = rgb(0x1A1830);
 const Color kViolet = rgb(0x9A5CF5), kBlue = rgb(0x3D8BFF);
 const Color kGood = rgb(0x5FE0A5), kBad = rgb(0xFF6B7D);
+
+// Posters: two rows of eight, their images being 2:3.
+const int kColumns = 8, kRows = 2;
+const float kPosterW = 122, kPosterH = 183, kGridY = 254;
+const float kStepX = (kLayoutW - 2 * kMarginX - kPosterW) / (kColumns - 1), kStepY = 196;
+
+const int kCacheSizes[] = {256, 512, 1024, 2048, 4096};  // MB
+const int kCacheDefault = 1024;
 
 const StringId kTabNames[App::kTabCount] = {kStrTabSystem, kStrTabNetwork, kStrTabAccount, kStrTabLibrary, kStrTabStorage, kStrTabVideo,
                                                  kStrTabPad};
@@ -71,6 +80,9 @@ void App::start(const DisplayInfo& display) {
   }
   if (!video_queue_.start("jellyps3-video", 64 * 1024)) LOGE("cannot start the video thread");
   if (!online_.start(server, device)) LOGE("cannot start the network thread");
+  if (!images_.start(display.image_memory, display.image_memory_size, &cache_, data_path("cache/posters/"),
+                     data_path("cache/index/posters.idx"), cache_limit(), &online_))
+    LOGE("cannot start the image thread");
   net_ = online_.state();
   started_ = true;
   save();
@@ -84,7 +96,9 @@ void App::stop() {
   end_playback();
   video_cancel_ = true;
   video_queue_.stop();
-  online_.stop();
+  images_.cancel();
+  online_.stop();  // releases the image thread if it waits for the network
+  images_.stop();
   io_.stop();
   log_flush();
 }
@@ -92,10 +106,27 @@ void App::stop() {
 bool App::set_server(const std::string& typed) {
   std::string url;
   bad_address_ = !normalize_server_url(typed, &url);
-  if (bad_address_ || !online_.set_server(url)) return false;
+  if (bad_address_) return false;
+  const bool same = online_.state().server == url;
+  if (!online_.set_server(url)) return false;
+  if (!same) clear_cache();  // nothing of a server remains for the next one
   config_.set("server", url);
   save();
   return true;
+}
+
+uint64_t App::cache_limit() const {
+  const int mb = config_.get_int("cache_mb", kCacheDefault);
+  return uint64_t(mb < kCacheSizes[0] ? kCacheSizes[0] : mb > 4096 ? 4096 : mb) << 20;
+}
+
+void App::job_cache_limit(void* self) {
+  App* app = static_cast<App*>(self);
+  app->cache_.set_limit(app->new_limit_);
+}
+void App::job_clear_cache(void* self) { static_cast<App*>(self)->cache_.clear(); }
+void App::clear_cache() {
+  if (!io_.push(job_clear_cache, this)) LOGW("cache not cleared");
 }
 
 void App::ask(TextRequest::Kind kind, StringId title, const std::string& initial) {
@@ -184,8 +215,10 @@ void App::update(const PadState& pad, uint64_t now) {
   }
   const uint32_t nav = input_.navigated(), hit = input_.pressed();
   // On the controller tab the d-pad is being tested: only L1/R1 change tab.
-  const uint32_t next = kR1 | (tab_ == kTabPad ? 0 : kRight);
-  const uint32_t prev = kL1 | (tab_ == kTabPad ? 0 : kLeft);
+  // Left and right change the tab too, except where they have another use.
+  const bool taken = tab_ == kTabPad || tab_ == kTabStorage || (tab_ == kTabLibrary && !videos_.empty());
+  const uint32_t next = kR1 | (taken ? 0 : kRight), prev = kL1 | (taken ? 0 : kLeft);
+  const Tab before = tab_;
   if (nav & next) tab_ = Tab((tab_ + 1) % kTabCount);
   else if (nav & prev) tab_ = Tab((tab_ + kTabCount - 1) % kTabCount);
   if ((hit & kTriangle) && tab_ != kTabPad) {
@@ -206,7 +239,21 @@ void App::update(const PadState& pad, uint64_t now) {
 
   net_ = online_.state();
   const bool idle = net_.activity == kActNone;
-  update_library(hit, nav);
+  const uint32_t moves = tab_ == before ? nav : 0;  // not twice the same press
+  update_library(hit, moves);
+  if (tab_ == kTabStorage) {
+    if (hit & kSquare) clear_cache();
+    const int n = sizeof kCacheSizes / sizeof *kCacheSizes, now_mb = int(cache_limit() >> 20);
+    int i = 0;
+    while (i < n - 1 && kCacheSizes[i] < now_mb) i++;
+    const int to = i + (moves & kRight ? 1 : 0) - (moves & kLeft ? 1 : 0);
+    if (to != i && to >= 0 && to < n) {
+      config_.set_int("cache_mb", kCacheSizes[to]);
+      new_limit_ = cache_limit();
+      save();
+      if (!io_.push(job_cache_limit, this)) LOGW("cache size not applied before the next start");
+    }
+  }
   if (tab_ == kTabNetwork && idle) {
     if (hit & kCross) {
       bad_address_ = false;
@@ -219,7 +266,7 @@ void App::update(const PadState& pad, uint64_t now) {
       if (hit & kCircle) online_.cancel();
     } else if (net_.signed_in) {
       if (hit & kCross) online_.measure();
-      if (hit & kSelect) online_.sign_out();
+      if ((hit & kSelect) && online_.sign_out()) clear_cache();
     } else if (!net_.server.empty()) {
       if (hit & kCross) online_.quick_connect();
       if (hit & kSquare) ask(TextRequest::kName, kStrAccNameTitle, user_typed_);
@@ -247,14 +294,7 @@ float App::row(DrawList* l, float y, StringId label, const std::string& value, C
   l->round_rect(kMarginX, y, kLayoutW - 2 * kMarginX, 52, 10, kPanel);
   l->text(kFontBody, kMarginX + 24, y + 9, t(label), kMuted);
   const float room = kLayoutW - 2 * kMarginX - 96 - l->text_width(kFontBody, t(label));
-  std::string shown = value;
-  while (shown.size() > 3 && l->text_width(kFontBody, shown) > room) {
-    shown.erase(shown.size() - 3);  // the dots of the previous round, or three characters
-    while (!shown.empty() && (shown[shown.size() - 1] & 0xC0) == 0x80) shown.erase(shown.size() - 1);
-    if (!shown.empty()) shown.erase(shown.size() - 1);
-    shown += "...";
-  }
-  l->text(kFontBody, kLayoutW - kMarginX - 24, y + 9, shown, c, kAlignRight);
+  l->text(kFontBody, kLayoutW - kMarginX - 24, y + 9, l->fit(kFontBody, value, room), c, kAlignRight);
   return y + 60;
 }
 
@@ -295,8 +335,10 @@ void App::draw_chrome(DrawList* l) {
   const bool library = tab_ == kTabLibrary && net_.signed_in && net_.activity == kActNone;
   struct { const char* key; StringId what; bool shown; } hints[] = {
       {"L1 / R1", kStrHintTabs, true},
-      {t(kStrBtnTriangle), kStrHintLanguage, tab_ != kTabPad},
+      {t(kStrBtnTriangle), kStrHintLanguage, tab_ != kTabPad && tab_ != kTabStorage},
       {t(kStrBtnCross), kStrHintRetest, tab_ == kTabStorage},
+      {t(kStrBtnSquare), kStrHintClear, tab_ == kTabStorage},
+      {t(kStrBtnArrows), kStrHintSize, tab_ == kTabStorage},
       {t(kStrBtnCross), kStrHintPlay, library && !videos_.empty() && display_.picture_memory},
       {t(kStrBtnSquare), kStrHintRefresh, library},
       {"L2 / R2", kStrHintPage, library && net_.library_total > Online::kPage},
@@ -461,7 +503,9 @@ void App::draw_storage(DrawList* l) {
                 format_bytes(uint64_t(storage_.write_mbps * 1048576), fr) + per_s);
   y = row_check(l, y, kStrReadTest, storage_.read_ok,
                 format_bytes(uint64_t(storage_.read_mbps * 1048576), fr) + per_s);
-  row_check(l, y, kStrAtomicTest, storage_.atomic_ok, "");
+  y = row_check(l, y, kStrAtomicTest, storage_.atomic_ok, "");
+  row(l, y, kStrCache, format_bytes(uint64_t(cache_.kilobytes()) << 10, fr) + (fr ? " sur " : " of ") + format_bytes(cache_limit(), fr) +
+      format("  \xE2\x80\xA2  %d %s", cache_.files(), t(kStrCacheImages)), kText);
 }
 
 void App::draw_pad(DrawList* l) {
@@ -518,8 +562,11 @@ void App::draw_pad(DrawList* l) {
 void App::update_library(uint32_t hit, uint32_t nav) {
   if (net_.library_version != videos_version_) {
     videos_version_ = net_.library_version;
+    const std::string id = selected_ < int(videos_.size()) ? videos_[selected_].id : "";
     videos_ = online_.videos();
     selected_ = 0;
+    for (size_t i = 0; i < videos_.size(); i++)
+      if (videos_[i].id == id) selected_ = int(i);  // the list was only refreshed
     asked_videos_ = !videos_.empty() || net_.signed_in;
   }
   if (!net_.signed_in) {
@@ -532,8 +579,12 @@ void App::update_library(uint32_t hit, uint32_t nav) {
     return;
   }
   const int n = int(videos_.size());
-  if (nav & kDown && selected_ + 1 < n) selected_++;
-  if (nav & kUp && selected_ > 0) selected_--;
+  const int before = selected_;
+  if (nav & kRight && selected_ + 1 < n) selected_++;
+  if (nav & kLeft && selected_ > 0) selected_--;
+  if (nav & kDown && selected_ / kColumns < (n - 1) / kColumns) selected_ = selected_ + kColumns < n ? selected_ + kColumns : n - 1;
+  if (nav & kUp && selected_ >= kColumns) selected_ -= kColumns;
+  if (selected_ != before) show_result_ = false;
   const int next = net_.library_start + Online::kPage, previous = net_.library_start - Online::kPage;
   if (hit & kR2 && next < net_.library_total) online_.list_videos(next);
   else if (hit & kL2 && previous >= 0) online_.list_videos(previous);
@@ -544,6 +595,7 @@ void App::update_library(uint32_t hit, uint32_t nav) {
     // Level 4.1 is the most stream() asks for.
     streaming_ = player_.start(&stream_, 41, display_.picture_memory, display_.picture_memory_size);
     played_since_ = now_;
+    show_result_ = true;
     played_name_ = videos_[selected_].name;
     if (!streaming_) {
       stream_.cancel();
@@ -560,40 +612,73 @@ void App::end_playback() {
   streaming_ = picture_ = false;
 }
 
-void App::draw_library(DrawList* l) {
-  float y = 212;
-  if (!net_.signed_in) {
-    l->text(kFontBody, kMarginX, y, t(kStrLibNeedAccount), kMuted);
-    return;
-  }
-  if (!net_.library.ok()) y = row(l, y, kStrAccState, error_text(net_.library), kBad);
-  else if (!played_name_.empty())
-    y = row(l, y, kStrPlayResult, player_.error() ? format("%s  (%08X)", t(kStrVidDecode), unsigned(player_.error())) : play_counts(),
-            player_.error() ? kBad : kGood);
-  if (videos_.empty()) {
-    l->text(kFontBody, kMarginX, y, t(net_.activity == kActLibrary || !asked_videos_ ? kStrAccConnecting : kStrLibEmpty), kMuted);
-    return;
-  }
-  const int rows = int((620 - y) / 46), n = int(videos_.size());
-  int first = selected_ - rows / 2;
-  if (first > n - rows) first = n - rows;
-  if (first < 0) first = 0;
-  for (int i = first; i < n && i < first + rows; i++, y += 46) {
-    const VideoItem& v = videos_[i];
-    if (i == selected_) l->round_rect(kMarginX, y, kLayoutW - 2 * kMarginX, 42, 10, kPanel);
-    std::string detail = format("%u min", unsigned((v.seconds + 59) / 60));
-    if (v.year) detail = format("%d   ", v.year) + detail;
-    std::string name = v.name;
-    const float room = kLayoutW - 2 * kMarginX - 80 - l->text_width(kFontSmall, detail);
-    bool cut = false;
-    while (!name.empty() && l->text_width(kFontBody, name + (cut ? "..." : "")) > room) {
-      while (!name.empty() && (name[name.size() - 1] & 0xC0) == 0x80) name.erase(name.size() - 1);
-      if (!name.empty()) name.erase(name.size() - 1);
-      cut = true;
+// A title in place of a missing poster.
+void App::draw_title(DrawList* l, const std::string& s, float x, float y, float room, int lines) {
+  size_t at = 0;
+  for (int i = 0; i < lines && at < s.size(); i++, y += 28) {
+    size_t end = s.size();
+    // As many words as fit, but at least one.
+    while (i < lines - 1 && l->text_width(kFontSmall, s.substr(at, end - at)) > room) {
+      const size_t space = s.rfind(' ', end - 1);
+      if (space == std::string::npos || space <= at) break;
+      end = space;
     }
-    l->text(kFontBody, kMarginX + 24, y + 4, name + (cut ? "..." : ""), i == selected_ ? kText : kMuted);
-    l->text(kFontSmall, kLayoutW - kMarginX - 24, y + 9, detail, kMuted, kAlignRight);
+    l->text(kFontSmall, x, y, l->fit(kFontSmall, s.substr(at, end - at), room), kMuted, kAlignCenter);
+    if (l->text_width(kFontSmall, s.substr(at, end - at)) > room && s.find(' ', at) != std::string::npos) end = std::min(end, s.find(' ', at));
+    at = end;
+    while (at < s.size() && s[at] == ' ') at++;
   }
+}
+
+void App::draw_library(DrawList* l) {
+  if (!net_.signed_in) {
+    l->text(kFontBody, kMarginX, 212, t(kStrLibNeedAccount), kMuted);
+    return;
+  }
+  const int n = int(videos_.size());
+  // One line above the posters: an error, the last playback, or the selected film.
+  std::string line, detail;
+  Color c = kText;
+  if (!net_.library.ok()) {
+    line = error_text(net_.library);
+    c = kBad;
+  } else if (show_result_) {
+    line = player_.error() ? format("%s  (%08X)", t(kStrVidDecode), unsigned(player_.error())) : play_counts();
+    c = player_.error() ? kBad : kGood;
+  } else if (n) {
+    const VideoItem& v = videos_[selected_];
+    line = v.name;
+    detail = format("%u min", unsigned((v.seconds + 59) / 60));
+    if (v.year) detail = format("%d   ", v.year) + detail;
+  } else {
+    line = t(net_.activity == kActLibrary || !asked_videos_ ? kStrAccConnecting : kStrLibEmpty);
+    c = kMuted;
+  }
+  const float room = kLayoutW - 2 * kMarginX - (detail.empty() ? 0 : 40 + l->text_width(kFontSmall, detail));
+  l->text(kFontBody, kMarginX, 203, l->fit(kFontBody, line, room), c);
+  if (!detail.empty()) l->text(kFontSmall, kLayoutW - kMarginX, 208, detail, kMuted, kAlignRight);
+  if (!n) return;
+
+  int top = selected_ / kColumns - (kRows - 1);
+  if (top < 0) top = 0;
+  const int first = top * kColumns, last = first + kRows * kColumns;
+  for (int i = first; i < n && i < last; i++) {
+    const VideoItem& v = videos_[i];
+    const float x = kMarginX + (i - first) % kColumns * kStepX, y = kGridY + (i - first) / kColumns * kStepY;
+    if (i == selected_) l->round_rect(x - 5, y - 5, kPosterW + 10, kPosterH + 10, 10, kViolet);
+    const ImageRef ref = {v.image_item, v.image_tag};
+    if (const uint8_t* pixels = images_.get(ref)) {
+      if (i == selected_) l->round_rect(x, y, kPosterW, kPosterH, 6, rgb(0x0B0A14));
+      l->image(pixels, ImageLoader::kWidth, ImageLoader::kHeight, x, y, kPosterW, kPosterH);
+    } else {
+      l->round_rect(x, y, kPosterW, kPosterH, 6, rgb(0x231F42));
+      draw_title(l, v.name, x + kPosterW / 2, y + 14, kPosterW - 16, 5);
+    }
+  }
+  // The rows around, so that moving shows them at once.
+  for (int i = last; i < n && i < last + 2 * kColumns; i++) images_.get({videos_[i].image_item, videos_[i].image_tag});
+  for (int i = first - kColumns; i < first; i++)
+    if (i >= 0) images_.get({videos_[i].image_item, videos_[i].image_tag});
   l->text(kFontSmall, kLayoutW - kMarginX, 652, format("%d / %d", net_.library_start + selected_ + 1, net_.library_total), kMuted, kAlignRight);
 }
 
@@ -610,6 +695,12 @@ bool App::video_frame(FrameQueue::Frame* out) {
 
 void App::draw(DrawList* l) {
   l->clear();
+  images_.begin_frame();
+  draw_all(l);
+  images_.end_frame();
+}
+
+void App::draw_all(DrawList* l) {
   if (player_.active()) {
     // The counters matter for the test clip, and for a film only at its start.
     const bool wait = player_.waiting();

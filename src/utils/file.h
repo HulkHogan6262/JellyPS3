@@ -1,7 +1,9 @@
 #pragma once
+#include <cstdint>
 #include <string>
 
 bool file_exists(const std::string& path);
+uint32_t file_size(const std::string& path);  // 0 when it does not exist
 bool read_file(const std::string& path, std::string* out, size_t max_size);
 
 // Replaces `path` so that a power cut leaves either the old or the new content.

@@ -18,11 +18,27 @@ static float sample(const FontAtlas& a, float u, float v) {
   return sum / 255;
 }
 
+static void sample(const DrawList::Image& m, float u, float v, float out[4]) {
+  const float x = u * m.width - 0.5f, y = v * m.height - 0.5f;
+  const int x0 = int(floorf(x)), y0 = int(floorf(y));
+  const float fx = x - x0, fy = y - y0;
+  for (int k = 0; k < 4; k++) out[k] = 0;
+  for (int j = 0; j < 2; j++)
+    for (int i = 0; i < 2; i++) {
+      const int px = std::min(std::max(x0 + i, 0), m.width - 1), py = std::min(std::max(y0 + j, 0), m.height - 1);
+      for (int k = 0; k < 4; k++)
+        out[k] += m.pixels[(py * m.width + px) * 4 + k] / 255.0f * (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
+    }
+}
+
 void SoftRenderer::draw(const DrawList& list, const FontAtlas& atlas, uint32_t clear_rgb) {
   std::fill(pixels_.begin(), pixels_.end(), clear_rgb);
   const std::vector<Vertex>& vs = list.vertices();
   const float sx = w_ / kLayoutW, sy = h_ / kLayoutH;
+  size_t next = 0;
   for (size_t q = 0; q + 3 < vs.size(); q += 4) {
+    const DrawList::Image* image = nullptr;
+    if (next < list.images().size() && list.images()[next].vertex == q) image = &list.images()[next++];
     const Vertex* v = &vs[q];
     const float x0 = v[0].x * sx, y0 = v[0].y * sy, x1 = v[2].x * sx, y1 = v[2].y * sy;
     // Same rule as the RSX: a pixel is covered when its centre is.
@@ -37,8 +53,16 @@ void SoftRenderer::draw(const DrawList& list, const FontAtlas& atlas, uint32_t c
           c.r += v[i].color.r * k[i]; c.g += v[i].color.g * k[i];
           c.b += v[i].color.b * k[i]; c.a += v[i].color.a * k[i];
         }
-        const float a = c.a * sample(atlas, v[0].u + (v[2].u - v[0].u) * s,
-                                     v[0].v + (v[2].v - v[0].v) * t);
+        const float tu = v[0].u + (v[2].u - v[0].u) * s, tv = v[0].v + (v[2].v - v[0].v) * t;
+        float a;
+        if (image) {
+          float p[4];
+          sample(*image, tu, tv, p);
+          a = c.a * p[0];
+          c.r *= p[1]; c.g *= p[2]; c.b *= p[3];
+        } else {
+          a = c.a * sample(atlas, tu, tv);
+        }
         uint32_t& d = pixels_[y * w_ + x];
         const float in[3] = {c.r, c.g, c.b};
         uint32_t out = 0;

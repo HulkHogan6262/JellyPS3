@@ -6,6 +6,7 @@
 #include <ppu-lv2.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mutex.h>
 #include <sys/sem.h>
 #include <sys/stat.h>
@@ -63,6 +64,17 @@ bool disk_free(const char* path, uint64_t* bytes) {
 bool make_dir(const char* path) {
   struct stat st;
   return mkdir(path, 0777) == 0 || (stat(path, &st) == 0 && S_ISDIR(st.st_mode));
+}
+
+bool list_dir(const char* path, std::vector<std::string>* names) {
+  s32 dir;
+  if (sysLv2FsOpenDir(path, &dir) != 0) return false;
+  sysFSDirent e;
+  u64 read = 0;
+  while (sysLv2FsReadDir(dir, &e, &read) == 0 && read)
+    if (e.d_type != 1) names->push_back(std::string(e.d_name, strnlen(e.d_name, e.d_namlen)));  // 1: directory
+  sysLv2FsCloseDir(dir);
+  return true;
 }
 
 bool sync_file(FILE* f) { return fflush(f) == 0 && fsync(fileno(f)) == 0; }

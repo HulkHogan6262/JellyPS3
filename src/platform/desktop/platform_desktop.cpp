@@ -1,5 +1,6 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <dirent.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <sys/random.h>
@@ -60,6 +61,15 @@ bool disk_free(const char* path, uint64_t* bytes) {
 bool make_dir(const char* path) {
   struct stat st;
   return mkdir(path, 0777) == 0 || (stat(path, &st) == 0 && S_ISDIR(st.st_mode));
+}
+
+bool list_dir(const char* path, std::vector<std::string>* names) {
+  DIR* d = opendir(path);
+  if (!d) return false;
+  while (const dirent* e = readdir(d))
+    if (e->d_type != DT_DIR) names->push_back(e->d_name);
+  closedir(d);
+  return true;
 }
 
 bool sync_file(FILE* f) { return fflush(f) == 0 && fsync(fileno(f)) == 0; }

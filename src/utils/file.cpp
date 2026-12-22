@@ -12,6 +12,11 @@ bool file_exists(const std::string& path) {
   return stat(path.c_str(), &st) == 0;
 }
 
+uint32_t file_size(const std::string& path) {
+  struct stat st;
+  return stat(path.c_str(), &st) == 0 ? uint32_t(st.st_size) : 0;
+}
+
 bool read_file(const std::string& path, std::string* out, size_t max_size) {
   out->clear();
   FILE* f = fopen(path.c_str(), "rb");

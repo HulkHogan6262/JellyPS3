@@ -207,8 +207,34 @@ ApiResult JellyfinApi::sign_out(const Session& session) {
   return send(q, &r);
 }
 
+void JellyfinApi::parse_videos(const std::string& body, std::vector<VideoItem>* out, int* total) {
+  out->clear();
+  const Json j(body);
+  *total = j.number("TotalRecordCount");
+  for (const cJSON* i = j.array("Items"); i; i = i->next) {
+    VideoItem v;
+    v.id = Json::text(i, "Id");
+    v.name = Json::text(i, "Name");
+    v.year = int(Json::number(i, "ProductionYear"));
+    v.seconds = uint32_t(Json::number(i, "RunTimeTicks") / 1e7);
+    v.image_item = v.id;
+    v.image_tag = Json::text(cJSON_GetObjectItemCaseSensitive(i, "ImageTags"), "Primary");
+    // The image of an episode is a still: the poster is the one of its series.
+    const std::string poster = Json::text(i, "SeriesPrimaryImageTag");
+    if (!poster.empty()) {
+      v.image_item = Json::text(i, "SeriesId");
+      v.image_tag = poster;
+    }
+    if (!plain_token(v.image_item) || !plain_token(v.image_tag)) v.image_item = v.image_tag = "";
+    const std::string series = Json::text(i, "SeriesName");
+    if (!series.empty())
+      v.name = series + format("  %dx%02d  ", int(Json::number(i, "ParentIndexNumber")), int(Json::number(i, "IndexNumber"))) + v.name;
+    if (plain_token(v.id)) out->push_back(v);
+  }
+}
+
 ApiResult JellyfinApi::list_videos(const Session& session, int start, int limit, std::vector<VideoItem>* out,
-                                   int* total) {
+                                   int* total, std::string* raw) {
   out->clear();
   *total = 0;
   ApiResult result;
@@ -217,7 +243,7 @@ ApiResult JellyfinApi::list_videos(const Session& session, int start, int limit,
     return result;
   }
   HttpRequest q = request(format("/Items?userId=%s&recursive=true&includeItemTypes=Movie,Episode&sortBy=SeriesSortName,"
-                                 "ParentIndexNumber,IndexNumber,SortName&startIndex=%d&limit=%d&enableImages=false"
+                                 "ParentIndexNumber,IndexNumber,SortName&startIndex=%d&limit=%d&enableImageTypes=Primary&imageTypeLimit=1"
                                  "&enableUserData=false&isMissing=false",
                                  session.user_id.c_str(), start, limit), session.token);
   q.max_response = 2 * 1024 * 1024;
@@ -225,20 +251,27 @@ ApiResult JellyfinApi::list_videos(const Session& session, int start, int limit,
   HttpResponse r;
   result = send(q, &r);
   if (!result.ok()) return result;
-  const Json j(r.body);
-  *total = j.number("TotalRecordCount");
-  for (const cJSON* i = j.array("Items"); i; i = i->next) {
-    VideoItem v;
-    v.id = Json::text(i, "Id");
-    v.name = Json::text(i, "Name");
-    v.year = int(Json::number(i, "ProductionYear"));
-    v.seconds = uint32_t(Json::number(i, "RunTimeTicks") / 1e7);
-    const std::string series = Json::text(i, "SeriesName");
-    if (!series.empty())
-      v.name = series + format("  %dx%02d  ", int(Json::number(i, "ParentIndexNumber")), int(Json::number(i, "IndexNumber"))) + v.name;
-    if (plain_token(v.id)) out->push_back(v);
-  }
+  parse_videos(r.body, out, total);
+  if (raw) raw->swap(r.body);
   LOGI("library: %d of %d videos from %d", int(out->size()), *total, start);
+  return result;
+}
+
+ApiResult JellyfinApi::image(const Session& session, const std::string& item, const std::string& tag, int width, int height,
+                             std::string* out) {
+  ApiResult result;
+  out->clear();
+  if (session.server != server_ || !plain_token(item) || !plain_token(tag)) {
+    result.error = kApiSession;
+    return result;
+  }
+  HttpRequest q = request("/Items/" + item + format("/Images/Primary?fillWidth=%d&fillHeight=%d&quality=85&format=Jpg&tag=", width, height) + tag,
+                          session.token);
+  q.max_response = 1024 * 1024;
+  q.timeout_ms = 15000;
+  HttpResponse r;
+  result = send(q, &r);
+  if (result.ok()) out->swap(r.body);
   return result;
 }
 

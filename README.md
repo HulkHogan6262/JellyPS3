@@ -14,8 +14,8 @@ PS3 consoles with CFW or HEN, built only with free tools (PSL1GHT).
 | | |
 |---|---|
 | **Works** | PKG with XMB icon and background, RSX interface at 60 FPS, controller, English and French, settings kept between launches, storage self-check, rotating log, HTTPS with TLS 1.2 and 1.3 and full certificate checks, server address entry and check, sign-in by password or Quick Connect, session kept between launches, speed measurement |
-| **Started** | Video: H.264 decoding by the console, 720p and 1080p, 117 and 64 pictures per second on a HEN console. A built-in 1080p clip plays without a dropped picture; its AAC sound is in step and without gaps. Films and episodes: a plain list, and playback from the server, which converts what the console cannot decode |
-| **Not started** | Posters, search, image cache, pause and seeking, resuming, choice of tracks, subtitles, remote control |
+| **Started** | Video: H.264 decoding by the console, 720p and 1080p, 117 and 64 pictures per second on a HEN console. A built-in 1080p clip plays without a dropped picture; its AAC sound is in step and without gaps. Films and episodes: posters kept on the disk (RPCS3 only so far), and playback from the server, which converts what the console cannot decode |
+| **Not started** | Search, details of a film, pause and seeking, resuming, choice of tracks, subtitles, remote control |
 | **Not possible** | IPv6 with the current SDK; local decoding of HEVC, VP9, AV1 and HDR (the server will transcode) |
 
 ## Documentation

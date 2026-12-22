@@ -10,7 +10,7 @@
 #   make test-api(-ps3)  sign-in against a real Jellyfin server started in a container
 #   make test-tls-ps3  mbedTLS self-tests as a PS3 program, run in RPCS3
 #   make run-rpcs3  installs the package content in a private RPCS3 and starts it
-VERSION  := 0.7.1
+VERSION  := 0.8.0
 TITLE    := JellyPS3
 TITLE_ID := JFPS30001
 CONTENT_ID := UP0001-$(TITLE_ID)_00-0000000000000000
@@ -24,7 +24,7 @@ export PATH := $(PS3DEV)/bin:$(PS3DEV)/ppu/bin:$(PS3DEV)/spu/bin:$(PATH)
 
 B := build
 COMMON_SRC := $(wildcard src/core/*.cpp src/config/*.cpp src/input/*.cpp src/renderer/*.cpp src/ui/*.cpp src/utils/*.cpp \
-  src/network/*.cpp src/tls/*.cpp src/jellyfin/*.cpp src/player/*.cpp)
+  src/network/*.cpp src/tls/*.cpp src/jellyfin/*.cpp src/player/*.cpp src/cache/*.cpp)
 CJSON := third_party/cjson/cJSON
 # Far below cJSON's default: the network thread has a 256 KB stack.
 C_FLAGS := -std=gnu99 -O2 -Wall -DCJSON_NESTING_LIMIT=64
@@ -54,7 +54,7 @@ PS3_CXXFLAGS := $(CXXSTD) -O2 -mcpu=cell -mhard-float -fmodulo-sched -ffunction-
 PS3_LIBS := -L$(B)/deps/ps3/lib $(NET_LIBS) -L$(B)/deps/ffmpeg-ps3/lib $(AUDIO_LIBS) -L$(PSL1GHT)/ppu/lib -lnet -lnetctl -laudio -lvdec -lrsx -lgcm_sys -lio -lsysutil -lsysmodule -lsysfs -lrt -llv2 -lm
 PS3_LDFLAGS := -mhard-float -Wl,--gc-sections
 FONT_OBJ := $(B)/ps3/gen/NotoSans_Regular_ttf.o $(B)/ps3/gen/NotoSans_SemiBold_ttf.o
-SHADER_OBJ := $(B)/ps3/gen/ui_vpo.o $(B)/ps3/gen/ui_fpo.o $(B)/ps3/gen/video_fpo.o
+SHADER_OBJ := $(B)/ps3/gen/ui_vpo.o $(B)/ps3/gen/ui_fpo.o $(B)/ps3/gen/video_fpo.o $(B)/ps3/gen/image_fpo.o
 GEN_OBJ := $(FONT_OBJ) $(SHADER_OBJ)
 PS3_PLATFORM_OBJ := $(B)/ps3/src/platform/ps3/platform_ps3.o $(B)/ps3/src/platform/ps3/video_decoder.o \
   $(B)/ps3/src/platform/ps3/audio_output.o

@@ -15,6 +15,14 @@ void DrawList::quad(float x0, float y0, float x1, float y1, float u0, float v0, 
   quad(x0, y0, x1, y1, u0, v0, u1, v1, all);
 }
 
+void DrawList::image(const uint8_t* pixels, int width, int height, float x, float y, float w, float h, float alpha) {
+  if (vertices_.size() >= kMaxQuads * 4) return;
+  const Image i = {vertices_.size(), pixels, width, height};
+  images_.push_back(i);
+  const Color c = {1, 1, 1, alpha};
+  quad(x, y, x + w, y + h, 0, 0, 1, 1, c);
+}
+
 void DrawList::rect(float x, float y, float w, float h, Color c) { gradient_v(x, y, w, h, c, c); }
 
 void DrawList::gradient_v(float x, float y, float w, float h, Color t, Color b) {
@@ -54,6 +62,16 @@ float DrawList::text_width(FontId font, const std::string& s) const {
   const char* p = s.c_str();
   while (uint32_t code = utf8_next(&p)) w += atlas_.glyph(font, code).advance;
   return w;
+}
+
+std::string DrawList::fit(FontId font, const std::string& s, float room) const {
+  if (text_width(font, s) <= room) return s;
+  std::string out = s;
+  while (!out.empty() && text_width(font, out + "...") > room) {
+    while (!out.empty() && (out[out.size() - 1] & 0xC0) == 0x80) out.erase(out.size() - 1);
+    if (!out.empty()) out.erase(out.size() - 1);
+  }
+  return out + "...";
 }
 
 float DrawList::text(FontId font, float x, float y, const std::string& s, Color c, Align align) {

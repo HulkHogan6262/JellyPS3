@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0 (unreleased)
+
+- Films tab: posters, two rows of eight. An episode shows the poster of its series.
+- Posters are kept on the console's disk, 1 GB at most by default (256 MB to 4 GB in the Storage
+  tab, where the cache can also be emptied); the least recently used go first. Damaged files are
+  detected and fetched again. At least 512 MB of the disk is always left free.
+- The last list of films is kept too: it shows at once, then is refreshed.
+- Signing out or changing server deletes the list and the posters.
+- Left and right no longer change tab where they move something.
+
 ## 0.7.1 (unreleased)
 
 - Sound of films no longer cut: a stream carries it well after its pictures, more than the player

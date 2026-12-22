@@ -32,8 +32,20 @@ class DrawList {
   static const size_t kMaxQuads = 4096;
 
   explicit DrawList(const FontAtlas& atlas) : atlas_(atlas) { vertices_.reserve(kMaxQuads * 4); }
-  void clear() { vertices_.clear(); }
+  void clear() {
+    vertices_.clear();
+    images_.clear();
+  }
   const std::vector<Vertex>& vertices() const { return vertices_; }
+
+  // Quads that show an image instead of the atlas. Everything is drawn in the order of the calls.
+  struct Image {
+    size_t vertex;          // first of its four vertices
+    const uint8_t* pixels;  // bytes A, R, G, B, where the display can read them
+    int width, height;
+  };
+  const std::vector<Image>& images() const { return images_; }
+  void image(const uint8_t* pixels, int width, int height, float x, float y, float w, float h, float alpha = 1);
 
   void rect(float x, float y, float w, float h, Color c);
   void gradient_v(float x, float y, float w, float h, Color top, Color bottom);
@@ -44,6 +56,8 @@ class DrawList {
   // y is the top of the line. Returns the width drawn.
   float text(FontId font, float x, float y, const std::string& s, Color c, Align a = kAlignLeft);
   float text_width(FontId font, const std::string& s) const;
+  // `s`, or its beginning and three dots, in at most `room`.
+  std::string fit(FontId font, const std::string& s, float room) const;
   float line_height(FontId font) const { return atlas_.line_height(font); }
 
  private:
@@ -52,4 +66,5 @@ class DrawList {
   void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, Color c);
   const FontAtlas& atlas_;
   std::vector<Vertex> vertices_;
+  std::vector<Image> images_;
 };

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <string>
 
+#include "cache/image_loader.h"
 #include "core/job_queue.h"
 #include "jellyfin/api.h"
 #include "player/byte_queue.h"
@@ -36,7 +37,7 @@ struct OnlineState {
   CipherSpeed ciphers;
 };
 
-class Online {
+class Online : public ImageSource {
  public:
   Online();
   ~Online();
@@ -58,6 +59,9 @@ class Online {
   // Fills `out` until the end of the video or cancel(). `out` must outlive the action.
   bool play(const std::string& item, ByteQueue* out);
   void cancel();
+  // For the image loader's thread. Refuses while an action runs, and an action interrupts it:
+  // posters never delay what the user asked for.
+  ImageResult fetch_image(const ImageRef& image, int width, int height, std::string* out) override;
 
  private:
   Online(const Online&);
@@ -66,6 +70,7 @@ class Online {
   static void job_stop(void* self);
   static void job_run(void* self);
   static void job_forget(void* self);
+  static void job_image(void* self);
   bool begin(Activity what);
   void finish(const ApiResult& account);
   void run_check(JellyfinApi* api);
@@ -83,6 +88,15 @@ class Online {
   HttpClient* client_;         // network thread
   std::string device_id_;
   std::atomic<bool> cancel_, stopping_;
+  std::atomic<bool> image_cancel_{false};
+  platform::Semaphore image_done_{1};
+  struct ImageJob {  // between fetch_image() and image_done_
+    ImageRef image;
+    int width, height;
+    Session session;
+    ImageResult result;
+    std::string data;
+  } image_job_;
   platform::Mutex mutex_;      // guards what follows
   OnlineState state_;
   Session session_;

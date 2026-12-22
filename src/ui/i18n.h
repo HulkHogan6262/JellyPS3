@@ -29,6 +29,11 @@
   X(Unavailable, "Not available", "Non disponible")                                            \
   X(PadConnected, "Press any button", "Appuyez sur une touche")                                \
   X(PadMissing, "No controller connected", "Aucune manette connectée")                         \
+  X(Cache, "Poster cache", "Cache des affiches")                                               \
+  X(CacheImages, "images", "images")                                                           \
+  X(HintClear, "Clear the cache", "Vider le cache")                                            \
+  X(HintSize, "Cache size", "Taille")                                                          \
+  X(BtnArrows, "Left / Right", "Gauche / Droite")                                              \
   X(HintTabs, "Change tab", "Changer d'onglet")                                                \
   X(HintLanguage, "Language", "Langue")                                                        \
   X(HintRetest, "Run the check again", "Relancer la vérification")                             \

@@ -47,6 +47,10 @@ struct VideoItem {
   std::string id, name;  // name to display, with the series and the numbers for an episode
   int year = 0;
   uint32_t seconds = 0;
+  std::string image_item, image_tag;  // poster: of the series for an episode; empty: none
+  bool operator==(const VideoItem& o) const {
+    return id == o.id && name == o.name && year == o.year && seconds == o.seconds && image_item == o.image_item && image_tag == o.image_tag;
+  }
 };
 
 class JellyfinApi {
@@ -63,7 +67,13 @@ class JellyfinApi {
   ApiResult check_session(Session* session);  // refreshes the user name
   ApiResult sign_out(const Session& session);
   // Films and episodes the user can see, in alphabetical order.
-  ApiResult list_videos(const Session& session, int start, int limit, std::vector<VideoItem>* out, int* total);
+  ApiResult list_videos(const Session& session, int start, int limit, std::vector<VideoItem>* out, int* total,
+                        std::string* raw = nullptr);
+  // Reads the answer above, also when it was kept on the disk.
+  static void parse_videos(const std::string& body, std::vector<VideoItem>* out, int* total);
+  // JPEG of about that size. Status 404: there is none.
+  ApiResult image(const Session& session, const std::string& item, const std::string& tag, int width, int height,
+                  std::string* out);
   // Receives a transport stream the console can decode; the server converts only what it must.
   // Lasts as long as the playback. `sink` as in HttpRequest.
   ApiResult stream(const Session& session, const std::string& item, const std::string& play_id,

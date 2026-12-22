@@ -158,3 +158,11 @@ Version 0.7.1, done on the HEN console:
 
 20. The same films as in 17 to 19: sound without cuts or saturation, and no picture dropped by the
     decoding of 5.1.
+
+Version 0.8.0, not done yet:
+
+21. Films tab: posters appear, accents and long titles are right; moving with the four directions
+    stays fluid. Note roughly how long a full screen of posters takes the first time.
+22. Quit, start again: list and posters appear at once.
+23. Storage tab: the size of the cache; left and right change its limit; Square empties it.
+24. Start a film while posters are still arriving: no delay, no cut.

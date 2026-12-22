@@ -4,6 +4,8 @@
 #include <atomic>
 #include <string>
 
+#include "cache/disk_cache.h"
+#include "cache/image_loader.h"
 #include "config/config.h"
 #include "core/job_queue.h"
 #include "core/online.h"
@@ -19,6 +21,8 @@ struct DisplayInfo {
   bool text_input = false;  // the platform can ask the user for text
   void* picture_memory = nullptr;  // where the display can read decoded pictures; null: no video
   size_t picture_memory_size = 0;
+  void* image_memory = nullptr;    // same for the posters; null: titles only
+  size_t image_memory_size = 0;
   uint32_t video_memory_total = 0, video_memory_used = 0;  // 0 when unknown
 };
 
@@ -65,6 +69,12 @@ class App {
   static void job_storage(void* self);
   static void job_save(void* self);
   static void job_flush(void*);
+  static void job_clear_cache(void* self);
+  static void job_cache_limit(void* self);
+  std::atomic<uint64_t> new_limit_{0};
+  void draw_all(DrawList* l);
+  void clear_cache();
+  uint64_t cache_limit() const;
   void check_storage();
   void save();
   const char* t(StringId id) const { return tr(lang_, id); }
@@ -83,11 +93,14 @@ class App {
   static void job_video(void* self);
   void draw_pad(DrawList* l);
   void draw_library(DrawList* l);
+  void draw_title(DrawList* l, const std::string& s, float x, float y, float room, int lines);
   void update_library(uint32_t hit, uint32_t nav);
   void end_playback();
 
   JobQueue io_;
+  DiskCache cache_;
   Online online_;
+  ImageLoader images_;  // after what it uses
   OnlineState net_;  // this frame's snapshot
   bool bad_address_, want_text_;
   uint32_t keyboard_error_ = 0;
@@ -111,7 +124,7 @@ class App {
   std::string played_name_;
   std::vector<VideoItem> videos_;
   int videos_version_ = 0, selected_ = 0;
-  bool asked_videos_ = false;
+  bool asked_videos_ = false, show_result_ = false;  // result of the last playback, until the user moves
   bool picture_ = false, played_ = false;  // a picture is on screen; a playback has ended
   uint64_t now_ = 0;
   VideoReport video_[2];     // owned by the job while kVideoRunning

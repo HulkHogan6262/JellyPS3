@@ -102,10 +102,13 @@ int main(int argc, char** argv) {
     return 1;
   SoftRenderer soft(w, h);
   DrawList list(atlas);
-  App app;
   DisplayInfo display;
   display.width = w;
   display.height = h;
+  std::vector<uint8_t> images(ImageLoader::kBytes * 96);
+  display.image_memory = images.data();
+  display.image_memory_size = images.size();
+  App app;  // after the memory it writes to
   app.start(display);
 
   if (server) app.text_entered(true, server);

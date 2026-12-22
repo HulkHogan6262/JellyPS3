@@ -34,6 +34,14 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
 - **Sound:** the player's thread decodes to 48 kHz stereo into `AudioQueue` (2 s). `AudioOutput`, on a
   high-priority thread, takes 256 samples every 5.3 ms. The queue is the clock of the playback: it says
   what is being heard, and stands still if sound is missing. Without sound, the system clock is used.
+- **Posters:** `ImageLoader`, on its own thread, takes them from video memory (96 images, 20 MB), else
+  from `DiskCache`, else from the server through the network thread. The interface asks for what it
+  shows at each frame and never waits. User actions interrupt a poster being received. An image drawn
+  in the last three frames is never overwritten: the RSX may still be reading it.
+- **No image cache in main memory:** decoded images live in video memory, which is the larger of the
+  two, and reading a 20 KB file again costs less than decoding it.
+- **Disk cache:** one file per image, named after the item and its image tag, with a checksum. Files are
+  not flushed one by one; the directory, not the index, says what exists. The index only keeps the order of use.
 - **Two threads per playback:** one reads the stream and decodes the sound up to 2 s ahead, the other
   decodes the pictures from `UnitQueue`. With a single one, sound that comes after its pictures in the
   stream (up to 19 pictures later was measured) could not be reached while the picture queue was full.

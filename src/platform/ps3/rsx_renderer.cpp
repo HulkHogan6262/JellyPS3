@@ -5,6 +5,7 @@
 #include <sysutil/video.h>
 #include <unistd.h>
 
+#include "image_fpo.h"
 #include "ui_fpo.h"
 #include "ui_vpo.h"
 #include "video_fpo.h"
@@ -106,6 +107,15 @@ bool RsxRenderer::init_shaders() {
       return false;
     }
 
+  image_fp_ = reinterpret_cast<rsxFragmentProgram*>(const_cast<u8*>(image_fpo));
+  rsxFragmentProgramGetUCode(image_fp_, &ucode, &size);
+  if (!(dst = alloc(64, size, &image_fp_offset_))) return false;
+  memcpy(dst, ucode, size);
+  if ((t_image_ = rsxFragmentProgramGetAttribIndex(image_fp_, "image")) < 0) {
+    LOGE("rsx: no texture image");
+    return false;
+  }
+
   a_position_ = rsxVertexProgramGetAttribIndex(vp_, "position");
   a_texcoord_ = rsxVertexProgramGetAttribIndex(vp_, "texcoord");
   a_color_ = rsxVertexProgramGetAttribIndex(vp_, "color");
@@ -150,6 +160,34 @@ void RsxRenderer::set_target(u32 index) {
   sf.width = width_;
   sf.height = height_;
   rsxSetSurface(ctx_, &sf);
+}
+
+void RsxRenderer::load_image(int unit, u32 offset, u32 width, u32 height) {
+  gcmTexture tex;
+  memset(&tex, 0, sizeof tex);
+  tex.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_LIN;
+  tex.mipmap = 1;
+  tex.dimension = GCM_TEXTURE_DIMS_2D;
+  tex.cubemap = GCM_FALSE;
+  tex.remap = GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_B_SHIFT |
+              GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_G_SHIFT |
+              GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_R_SHIFT |
+              GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_A_SHIFT |
+              GCM_TEXTURE_REMAP_COLOR_B << GCM_TEXTURE_REMAP_COLOR_B_SHIFT |
+              GCM_TEXTURE_REMAP_COLOR_G << GCM_TEXTURE_REMAP_COLOR_G_SHIFT |
+              GCM_TEXTURE_REMAP_COLOR_R << GCM_TEXTURE_REMAP_COLOR_R_SHIFT |
+              GCM_TEXTURE_REMAP_COLOR_A << GCM_TEXTURE_REMAP_COLOR_A_SHIFT;
+  tex.width = width;
+  tex.height = height;
+  tex.depth = 1;
+  tex.pitch = width * 4;
+  tex.location = GCM_LOCATION_RSX;
+  tex.offset = offset;
+  rsxLoadTexture(ctx_, unit, &tex);
+  rsxTextureControl(ctx_, unit, GCM_TRUE, 0, 0, GCM_TEXTURE_MAX_ANISO_1);
+  rsxTextureFilter(ctx_, unit, 0, GCM_TEXTURE_LINEAR, GCM_TEXTURE_LINEAR, GCM_TEXTURE_CONVOLUTION_QUINCUNX);
+  rsxTextureWrapMode(ctx_, unit, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE,
+                     GCM_TEXTURE_CLAMP_TO_EDGE, 0, GCM_TEXTURE_ZFUNC_LESS, 0);
 }
 
 // One 8-bit channel, copied to all four.
@@ -253,13 +291,32 @@ void RsxRenderer::draw(const DrawList& list, u32 clear_rgb, const FrameQueue::Fr
   rsxSetBlendEquation(ctx_, GCM_FUNC_ADD, GCM_FUNC_ADD);
   rsxSetBlendEnable(ctx_, GCM_TRUE);
 
-  load_plane(t_atlas_, atlas_offset_, atlas_w_, atlas_h_, atlas_w_);
-
   rsxLoadVertexProgram(ctx_, vp_, vp_ucode_);
-  rsxLoadFragmentProgramLocation(ctx_, fp_, fp_offset_, GCM_LOCATION_RSX);
-
   bind_vertices();
-  rsxDrawVertexArray(ctx_, GCM_TYPE_QUADS, 0, in.size());
+  // Images split the list; what lies between two of them is one draw call.
+  size_t at = 0;
+  bool atlas = false;
+  const std::vector<DrawList::Image>& images = list.images();
+  for (size_t i = 0; i <= images.size(); i++) {
+    const size_t end = i < images.size() ? images[i].vertex : in.size();
+    if (end > at) {
+      if (!atlas) {
+        load_plane(t_atlas_, atlas_offset_, atlas_w_, atlas_h_, atlas_w_);
+        rsxLoadFragmentProgramLocation(ctx_, fp_, fp_offset_, GCM_LOCATION_RSX);
+        atlas = true;
+      }
+      rsxDrawVertexArray(ctx_, GCM_TYPE_QUADS, at, end - at);
+    }
+    at = end;
+    u32 offset;
+    if (i == images.size()) break;
+    at += 4;
+    if (rsxAddressToOffset(const_cast<u8*>(images[i].pixels), &offset) != 0) continue;
+    load_image(t_image_, offset, images[i].width, images[i].height);
+    rsxLoadFragmentProgramLocation(ctx_, image_fp_, image_fp_offset_, GCM_LOCATION_RSX);
+    atlas = false;
+    rsxDrawVertexArray(ctx_, GCM_TYPE_QUADS, images[i].vertex, 4);
+  }
 }
 
 void RsxRenderer::flip() {

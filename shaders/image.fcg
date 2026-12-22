@@ -1,0 +1,5 @@
+// A picture with its own transparency; the vertices only tint it.
+void main(float2 texcoord : TEXCOORD0, float4 color : COLOR0, uniform sampler2D image,
+          out float4 oColor : COLOR0) {
+  oColor = tex2D(image, texcoord) * color;
+}

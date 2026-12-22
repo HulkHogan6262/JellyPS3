@@ -10,6 +10,8 @@
 
 namespace {
 const char kSessionFile[] = "config/session.cfg";
+// Last list of films, to show it at once. The first line tells whose it is.
+const char kLibraryFile[] = "cache/metadata/library.json";
 const uint32_t kPollMs = 2000;
 const int kMaxPollErrors = 5;
 }  // namespace
@@ -43,7 +45,7 @@ bool Online::start(const std::string& server, const std::string& device_id) {
 
 void Online::stop() {
   stopping_ = true;
-  cancel_ = true;
+  cancel_ = image_cancel_ = true;
   queue_.push(job_stop, this);
   queue_.stop();
 }
@@ -75,6 +77,7 @@ bool Online::begin(Activity what) {
     platform::Lock lock(mutex_);
     if (state_.activity != kActNone || state_.server.empty() || stopping_) return false;
     state_.activity = what;
+    image_cancel_ = true;
     if (what == kActLibrary || what == kActPlay) state_.library = ApiResult();
     else if (what != kActCheck) state_.account = ApiResult();
     state_.code.clear();
@@ -162,6 +165,7 @@ void Online::forget_session() {
   const std::string path = data_path(kSessionFile);
   remove((path + ".new").c_str());  // first, or it would be taken for an unfinished write
   remove(path.c_str());
+  remove(data_path(kLibraryFile).c_str());
 }
 
 void Online::adopt(const Session& s) {
@@ -350,11 +354,33 @@ void Online::run_library(JellyfinApi* api) {
     start = start_;
   }
   std::vector<VideoItem> found;
-  const ApiResult r = api->list_videos(s, start, kPage, &found, &total);
+  const std::string owner = s.server + " " + s.user_id + "\n";
+  bool nothing;
+  {
+    platform::Lock lock(mutex_);
+    nothing = videos_.empty();
+  }
+  std::string text;
+  if (start == 0 && nothing && read_file(data_path(kLibraryFile), &text, 3 * 1024 * 1024) &&
+      text.compare(0, owner.size(), owner) == 0) {
+    JellyfinApi::parse_videos(text.substr(owner.size()), &found, &total);
+    platform::Lock lock(mutex_);
+    videos_ = found;
+    state_.library_version++;
+    state_.library_total = total;
+    state_.library_start = 0;
+  }
+  const ApiResult r = api->list_videos(s, start, kPage, &found, &total, &text);
   if (r.ok()) {
+    bool changed;
+    {
+      platform::Lock lock(mutex_);
+      changed = !(videos_ == found);
+    }
+    if (start == 0 && changed && !write_file_atomic(data_path(kLibraryFile), owner + text)) LOGW("the list of films was not saved");
     platform::Lock lock(mutex_);
     videos_.swap(found);
-    state_.library_version++;
+    if (changed) state_.library_version++;
     state_.library_total = total;
     state_.library_start = start;
   }
@@ -390,4 +416,37 @@ void Online::run_play(JellyfinApi* api) {
   if (r.http != kHttpConnect && r.http != kHttpDns && !play_id.empty()) api->stop_stream(s, play_id);
   if (stopped) r = ApiResult();  // the user stopped: not an error
   finish(r);
+}
+
+ImageResult Online::fetch_image(const ImageRef& image, int width, int height, std::string* out) {
+  {
+    platform::Lock lock(mutex_);
+    if (state_.activity != kActNone || stopping_ || !session_.valid()) return kImageBusy;
+    image_job_.image = image;
+    image_job_.width = width;
+    image_job_.height = height;
+    image_job_.session = session_;
+    image_cancel_ = false;
+    // Pushed under the lock: an action that starts now comes after it, and cancels it.
+    if (!queue_.push(job_image, this)) return kImageBusy;
+  }
+  image_done_.wait();
+  out->swap(image_job_.data);
+  image_job_.data.clear();
+  return image_job_.result;
+}
+
+void Online::job_image(void* self) {
+  Online* o = static_cast<Online*>(self);
+  ImageJob& j = o->image_job_;
+  j.result = kImageBusy;
+  if (o->client_ && !o->image_cancel_) {
+    JellyfinApi api(o->client_, j.session.server, o->device_id_, &o->image_cancel_);
+    const ApiResult r = api.image(j.session, j.image.item, j.image.tag, j.width, j.height, &j.data);
+    if (r.ok()) j.result = kImageOk;
+    else if (r.status == 404) j.result = kImageNone;
+    else if (!o->image_cancel_) j.result = kImageError;
+  }
+  wipe(&j.session.token);
+  o->image_done_.post();
 }

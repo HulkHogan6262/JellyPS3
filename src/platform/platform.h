@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <string>
+#include <vector>
 
 namespace platform {
 
@@ -25,6 +27,7 @@ const char* data_dir();
 const char* resource_dir();
 bool disk_free(const char* path, uint64_t* bytes);
 bool make_dir(const char* path);  // true if it exists afterwards
+bool list_dir(const char* path, std::vector<std::string>* names);  // regular files
 bool sync_file(FILE* f);          // flushes down to the device
 
 // Sockets work between a successful net_start and net_stop.

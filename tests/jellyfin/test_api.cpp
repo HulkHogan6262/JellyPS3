@@ -4,6 +4,7 @@
 #include "../test.h"
 #include "core/online.h"
 #include "core/storage.h"
+#include "cache/image_decode.h"
 #include "platform/platform.h"
 #include "player/frame_queue.h"
 #include "player/player.h"
@@ -170,11 +171,11 @@ TEST(api_streams) {
   CHECK(api().sign_in(kUser, kPassword, &s).ok());
   std::vector<VideoItem> v;
   int total = 0;
-  CHECK(api().list_videos(s, 0, 100, &v, &total).ok() && v.size() == 3 && total == 3);
-  if (v.size() != 3) return;
+  CHECK(api().list_videos(s, 0, 100, &v, &total).ok() && v.size() == 4 && total == 4);
+  if (v.size() != 4) return;
   CHECK(v[0].name.compare(0, 7, "Convert") == 0 && v[0].year == 2001 && v[0].seconds == 20);
   std::vector<VideoItem> one;
-  CHECK(api().list_videos(s, 1, 1, &one, &total).ok() && one.size() == 1 && one[0].id == v[1].id && total == 3);
+  CHECK(api().list_videos(s, 1, 1, &one, &total).ok() && one.size() == 1 && one[0].id == v[1].id && total == 4);
   for (int i = 0; i < 2; i++) {
     Units u;
     const std::string id(32, char('a' + i));
@@ -187,6 +188,28 @@ TEST(api_streams) {
   Units u;
   CHECK(!api().stream(s, "00000000000000000000000000000000", std::string(32, 'c'), demux, &u).ok());
   CHECK(!api().stream(s, "../../Users", std::string(32, 'c'), demux, &u).ok());
+}
+
+TEST(api_posters) {
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  std::vector<VideoItem> v;
+  int total = 0;
+  CHECK(api().list_videos(s, 0, 100, &v, &total).ok() && v.size() == 4);
+  int with = 0, episodes = 0;
+  for (const VideoItem& i : v) {
+    printf("  %s: %s\n", i.name.c_str(), i.image_tag.empty() ? "no poster" : "poster");
+    if (i.image_tag.empty()) continue;
+    with++;
+    episodes += i.image_item != i.id;
+    std::string jpeg;
+    std::vector<uint8_t> pixels;
+    CHECK(api().image(s, i.image_item, i.image_tag, 192, 288, &jpeg).ok());
+    CHECK(jpeg.size() > 500 && jpeg.size() < 100000 && decode_image(jpeg, 192, 288, &pixels));
+  }
+  CHECK(with == 2 && episodes == 1);
+  std::string jpeg;
+  CHECK(api().image(s, v[0].id, "0123", 192, 288, &jpeg).status == 404 && jpeg.empty());
 }
 
 // As the application does it: network thread, reserve, decoder, clock.
@@ -202,9 +225,9 @@ TEST(api_plays_a_film) {
   CHECK(o.start(server(), kDevice));
   settle(&o);
   CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
-  CHECK(o.list_videos(0) && settle(&o).library_total == 3);
+  CHECK(o.list_videos(0) && settle(&o).library_total == 4);
   const std::vector<VideoItem> v = o.videos();
-  if (v.size() != 3) return;
+  if (v.size() != 4) return;
   // Stopped by the user while the server is converting.
   stream.reset();
   CHECK(o.play(v[0].id, &stream) && !o.play(v[1].id, &stream));

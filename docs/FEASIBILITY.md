@@ -231,7 +231,7 @@ server that restarts was only simulated in RPCS3. 51 not done yet:
 A full disk was tried on the PC, on a file system of 1 MB: the settings file stays whole, the failure is in the
 log, and saving works again once there is room. Not tried on a console.
 
-Version 0.9.6, not done yet. The test server has no plugin: its marks come from the test itself, in the format
+Version 0.9.6, reported as good on the HEN console, without details by item. The test server has no plugin: its marks come from the test itself, in the format
 of the server's own description. Only a real server with Intro Skipper proves 53 and 54:
 
 53. An episode with an intro known to the server: "Skip the intro" appears, Square goes to its end. Note how long

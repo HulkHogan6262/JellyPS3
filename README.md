@@ -6,7 +6,7 @@
 PS3 consoles with CFW or HEN, built only with free tools (PSL1GHT).
 
 > **Early development: it lists the films and episodes of a Jellyfin server and plays them, without
-> pause or seeking. Playback from a server is confirmed on a HEN console; its sound was fixed in 0.7.1, checked in RPCS3 only so far.**
+> pause or seeking. Playback from a server is confirmed on a HEN console.**
 > Version 0.2.0 is confirmed on one PS3 with HEN. So is sign-in (0.3.1). CFW is not tested yet.
 
 ## Status
@@ -31,8 +31,8 @@ PS3 consoles with CFW or HEN, built only with free tools (PSL1GHT).
 1. **Foundations** (done, confirmed on a HEN console)
 2. **Modern network**: HTTP, TLS 1.2 and 1.3, certificates (done, confirmed on a HEN console)
 3. Sign-in, Quick Connect, sessions (done, confirmed on a HEN console)
-4. Playback proof of concept: H.264 720p with AAC (in progress: picture and sound confirmed on a console, and streaming too; sound of 0.7.1 to be confirmed)
-5. Persistent image and metadata cache
+4. Playback proof of concept: H.264 with AAC, from the server (done, confirmed on a HEN console)
+5. Persistent image and metadata cache (in progress)
 6. Library interface
 7. Player integration, progress, tracks, subtitles
 8. Optimisation and first alpha

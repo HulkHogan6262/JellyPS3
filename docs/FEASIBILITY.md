@@ -154,7 +154,7 @@ Version 0.7.0, playback works on the HEN console, with cut and saturated sound:
     counters after Circle. The list answers again at once.
 19. The same with a HEVC film, and with an episode.
 
-Version 0.7.1, not done yet:
+Version 0.7.1, done on the HEN console:
 
 20. The same films as in 17 to 19: sound without cuts or saturation, and no picture dropped by the
     decoding of 5.1.

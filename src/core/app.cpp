@@ -16,8 +16,8 @@ const Color kText = rgb(0xF4F2FF), kMuted = rgb(0xA6A2C4), kPanel = rgb(0x1A1830
 const Color kViolet = rgb(0x9A5CF5), kBlue = rgb(0x3D8BFF);
 const Color kGood = rgb(0x5FE0A5), kBad = rgb(0xFF6B7D);
 
-const StringId kTabNames[App::kTabCount] = {kStrTabSystem, kStrTabNetwork, kStrTabAccount, kStrTabStorage, kStrTabVideo,
-                                                 kStrTabPad, kStrTabAbout};
+const StringId kTabNames[App::kTabCount] = {kStrTabSystem, kStrTabNetwork, kStrTabAccount, kStrTabLibrary, kStrTabStorage, kStrTabVideo,
+                                                 kStrTabPad};
 const StringId kHttpErrors[] = {kStrOk, kStrErrRequest, kStrErrInsecure, kStrErrDns, kStrErrConnect,
                                 kStrErrTimeout, kStrErrTls, kStrErrCertificate, kStrErrClock,
                                 kStrNetNotJellyfin, kStrErrCancelled, kStrErrProtocol};
@@ -81,7 +81,7 @@ void App::stop() {
   if (!started_) return;
   started_ = false;
   LOGI("stopping");
-  player_.stop();
+  end_playback();
   video_cancel_ = true;
   video_queue_.stop();
   online_.stop();
@@ -177,9 +177,8 @@ void App::update(const PadState& pad, uint64_t now) {
   now_ = now;
   if (player_.active()) {
     if ((input_.pressed() & kCircle) || player_.finished(now)) {
-      player_.stop();
-      picture_ = false;
-      played_ = true;
+      played_ = !streaming_;
+      end_playback();
     }
     return;
   }
@@ -200,12 +199,14 @@ void App::update(const PadState& pad, uint64_t now) {
     if (!video_queue_.push(job_video, this)) video_state_ = kVideoIdle;
   }
 
-  if ((hit & kSquare) && tab_ == kTabVideo && video_state_ != kVideoRunning && display_.picture_memory)
+  if ((hit & kSquare) && tab_ == kTabVideo && video_state_ != kVideoRunning && display_.picture_memory &&
+      net_.activity != kActPlay)
     player_.start(std::string(platform::resource_dir()) + kVideoClips[1].name, kVideoClips[1].level, 10,
                   display_.picture_memory, display_.picture_memory_size);
 
   net_ = online_.state();
   const bool idle = net_.activity == kActNone;
+  update_library(hit, nav);
   if (tab_ == kTabNetwork && idle) {
     if (hit & kCross) {
       bad_address_ = false;
@@ -291,10 +292,14 @@ void App::draw_chrome(DrawList* l) {
   const float fy = kLayoutH - kMarginY - 30;
   float fx = kMarginX;
   const bool account = tab_ == kTabAccount && net_.activity == kActNone && !net_.server.empty();
+  const bool library = tab_ == kTabLibrary && net_.signed_in && net_.activity == kActNone;
   struct { const char* key; StringId what; bool shown; } hints[] = {
       {"L1 / R1", kStrHintTabs, true},
       {t(kStrBtnTriangle), kStrHintLanguage, tab_ != kTabPad},
       {t(kStrBtnCross), kStrHintRetest, tab_ == kTabStorage},
+      {t(kStrBtnCross), kStrHintPlay, library && !videos_.empty() && display_.picture_memory},
+      {t(kStrBtnSquare), kStrHintRefresh, library},
+      {"L2 / R2", kStrHintPage, library && net_.library_total > Online::kPage},
       {t(kStrBtnCross), kStrHintVideo, tab_ == kTabVideo && video_state_ != kVideoRunning},
       {t(kStrBtnSquare), kStrHintPlayClip, tab_ == kTabVideo && video_state_ != kVideoRunning && display_.picture_memory},
       {t(kStrBtnCross), kStrHintCheck, tab_ == kTabNetwork && !net_.server.empty()},
@@ -510,25 +515,92 @@ void App::draw_pad(DrawList* l) {
   }
 }
 
-void App::draw_about(DrawList* l) {
-  l->text(kFontTitle, kMarginX, 214, t(kStrAboutNow), kText);
-  l->disc(kMarginX + 14, 282, 7, kGood);
-  l->text(kFontBody, kMarginX + 36, 265, t(kStrAboutNow1), kText);
-  l->disc(kMarginX + 14, 324, 7, kGood);
-  l->text(kFontBody, kMarginX + 36, 307, t(kStrAboutNow2), kText);
-  l->text(kFontTitle, kMarginX, 372, t(kStrAboutNext), kText);
-  const StringId next[] = {kStrAboutNext3, kStrAboutNext4};
-  for (int i = 0; i < 2; i++) {
-    const float y = 423 + i * 42;
-    l->disc(kMarginX + 14, y + 17, 7, rgb(0x565080));
-    l->text(kFontBody, kMarginX + 36, y, t(next[i]), kMuted);
+void App::update_library(uint32_t hit, uint32_t nav) {
+  if (net_.library_version != videos_version_) {
+    videos_version_ = net_.library_version;
+    videos_ = online_.videos();
+    selected_ = 0;
+    asked_videos_ = !videos_.empty() || net_.signed_in;
   }
-  l->text(kFontSmall, kMarginX, 578, t(kStrAboutLegal), kMuted);
+  if (!net_.signed_in) {
+    asked_videos_ = false;
+    return;
+  }
+  if (tab_ != kTabLibrary || net_.activity != kActNone) return;
+  if (!asked_videos_) {
+    asked_videos_ = online_.list_videos(0);
+    return;
+  }
+  const int n = int(videos_.size());
+  if (nav & kDown && selected_ + 1 < n) selected_++;
+  if (nav & kUp && selected_ > 0) selected_--;
+  const int next = net_.library_start + Online::kPage, previous = net_.library_start - Online::kPage;
+  if (hit & kR2 && next < net_.library_total) online_.list_videos(next);
+  else if (hit & kL2 && previous >= 0) online_.list_videos(previous);
+  else if (hit & kSquare) online_.list_videos(net_.library_start);
+  else if (hit & kCross && n && display_.picture_memory) {
+    stream_.reset();
+    if (!online_.play(videos_[selected_].id, &stream_)) return;
+    // Level 4.1 is the most stream() asks for.
+    streaming_ = player_.start(&stream_, 41, display_.picture_memory, display_.picture_memory_size);
+    played_since_ = now_;
+    played_name_ = videos_[selected_].name;
+    if (!streaming_) {
+      stream_.cancel();
+      online_.cancel();
+    }
+  }
+}
+
+void App::end_playback() {
+  // In this order: the player and the network thread may both be waiting on the stream.
+  stream_.cancel();
+  if (streaming_) online_.cancel();
+  player_.stop();
+  streaming_ = picture_ = false;
+}
+
+void App::draw_library(DrawList* l) {
+  float y = 212;
+  if (!net_.signed_in) {
+    l->text(kFontBody, kMarginX, y, t(kStrLibNeedAccount), kMuted);
+    return;
+  }
+  if (!net_.library.ok()) y = row(l, y, kStrAccState, error_text(net_.library), kBad);
+  else if (!played_name_.empty())
+    y = row(l, y, kStrPlayResult, player_.error() ? format("%s  (%08X)", t(kStrVidDecode), unsigned(player_.error())) : play_counts(),
+            player_.error() ? kBad : kGood);
+  if (videos_.empty()) {
+    l->text(kFontBody, kMarginX, y, t(net_.activity == kActLibrary || !asked_videos_ ? kStrAccConnecting : kStrLibEmpty), kMuted);
+    return;
+  }
+  const int rows = int((620 - y) / 46), n = int(videos_.size());
+  int first = selected_ - rows / 2;
+  if (first > n - rows) first = n - rows;
+  if (first < 0) first = 0;
+  for (int i = first; i < n && i < first + rows; i++, y += 46) {
+    const VideoItem& v = videos_[i];
+    if (i == selected_) l->round_rect(kMarginX, y, kLayoutW - 2 * kMarginX, 42, 10, kPanel);
+    std::string detail = format("%u min", unsigned((v.seconds + 59) / 60));
+    if (v.year) detail = format("%d   ", v.year) + detail;
+    std::string name = v.name;
+    const float room = kLayoutW - 2 * kMarginX - 80 - l->text_width(kFontSmall, detail);
+    bool cut = false;
+    while (!name.empty() && l->text_width(kFontBody, name + (cut ? "..." : "")) > room) {
+      while (!name.empty() && (name[name.size() - 1] & 0xC0) == 0x80) name.erase(name.size() - 1);
+      if (!name.empty()) name.erase(name.size() - 1);
+      cut = true;
+    }
+    l->text(kFontBody, kMarginX + 24, y + 4, name + (cut ? "..." : ""), i == selected_ ? kText : kMuted);
+    l->text(kFontSmall, kLayoutW - kMarginX - 24, y + 9, detail, kMuted, kAlignRight);
+  }
+  l->text(kFontSmall, kLayoutW - kMarginX, 652, format("%d / %d", net_.library_start + selected_ + 1, net_.library_total), kMuted, kAlignRight);
 }
 
 std::string App::play_counts() const {
   return format("%s : %d   %s : %d   ", t(kStrPlayShown), player_.shown(), t(kStrPlayDropped), player_.dropped()) +
-         (player_.has_sound() ? format("%s : %d", t(kStrPlayGaps), player_.sound_gaps()) : std::string(t(kStrPlaySilent)));
+         (player_.has_sound() ? format("%s : %d", t(kStrPlayGaps), player_.sound_gaps()) : std::string(t(kStrPlaySilent))) +
+         (player_.waits() ? format("   %s : %d", t(kStrPlayWaits), player_.waits()) : std::string());
 }
 
 bool App::video_frame(FrameQueue::Frame* out) {
@@ -539,10 +611,12 @@ bool App::video_frame(FrameQueue::Frame* out) {
 void App::draw(DrawList* l) {
   l->clear();
   if (player_.active()) {
+    // The counters matter for the test clip, and for a film only at its start.
+    const bool wait = player_.waiting();
+    if (streaming_ && !wait && now_ - played_since_ > 15000000) return;
     l->round_rect(kMarginX, 640, 640, 44, 10, rgb(0x0B0A14, 0.75f));
-    l->text(kFontSmall, kMarginX + 18, 649,
-            picture_ ? play_counts()
-                     : std::string(t(kStrVidRunning)), kText);
+    l->text(kFontSmall, kMarginX + 18, 649, wait ? std::string(t(streaming_ ? kStrPlayWait : kStrVidRunning)) : play_counts(), kText);
+    if (streaming_ && !picture_) l->text(kFontTitle, kLayoutW / 2, 330, played_name_, kText, kAlignCenter);
     return;
   }
   draw_chrome(l);
@@ -553,6 +627,7 @@ void App::draw(DrawList* l) {
     case kTabStorage: draw_storage(l); break;
     case kTabVideo: draw_video(l); break;
     case kTabPad: draw_pad(l); break;
-    default: draw_about(l); break;
+    case kTabLibrary: draw_library(l); break;
+    default: break;
   }
 }

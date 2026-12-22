@@ -75,7 +75,8 @@ bool Online::begin(Activity what) {
     platform::Lock lock(mutex_);
     if (state_.activity != kActNone || state_.server.empty() || stopping_) return false;
     state_.activity = what;
-    if (what != kActCheck) state_.account = ApiResult();
+    if (what == kActLibrary || what == kActPlay) state_.library = ApiResult();
+    else if (what != kActCheck) state_.account = ApiResult();
     state_.code.clear();
   }
   cancel_ = false;
@@ -91,6 +92,30 @@ bool Online::check() { return begin(kActCheck); }
 bool Online::quick_connect() { return begin(kActQuickConnect); }
 bool Online::sign_out() { return begin(kActSignOut); }
 bool Online::measure() { return begin(kActMeasure); }
+
+bool Online::list_videos(int start) {
+  {
+    platform::Lock lock(mutex_);
+    if (state_.activity != kActNone || !session_.valid()) return false;
+    start_ = start;
+  }
+  return begin(kActLibrary);
+}
+
+std::vector<VideoItem> Online::videos() {
+  platform::Lock lock(mutex_);
+  return videos_;
+}
+
+bool Online::play(const std::string& item, ByteQueue* out) {
+  {
+    platform::Lock lock(mutex_);
+    if (state_.activity != kActNone || !session_.valid()) return false;
+    item_ = item;
+    stream_ = out;
+  }
+  return begin(kActPlay);
+}
 
 bool Online::sign_in(const std::string& user, std::string password) {
   bool free;
@@ -119,9 +144,12 @@ bool Online::set_server(const std::string& url) {
   session_ = Session();
   const int ca = state_.ca_count;
   const bool extra = state_.extra_ca;
+  const int version = state_.library_version + 1;
+  videos_.clear();
   state_ = OnlineState();
   state_.ca_count = ca;
   state_.extra_ca = extra;
+  state_.library_version = version;
   state_.server = url;
   // Should this fail, the file is still ignored: it names another server.
   if (had_session && !queue_.push(job_forget, this)) LOGW("the old session file was not deleted");
@@ -152,7 +180,8 @@ void Online::adopt(const Session& s) {
 
 void Online::finish(const ApiResult& r) {
   platform::Lock lock(mutex_);
-  if (state_.activity != kActCheck) state_.account = r;
+  if (state_.activity == kActLibrary || state_.activity == kActPlay) state_.library = r;
+  else if (state_.activity != kActCheck) state_.account = r;
   state_.code.clear();
   state_.activity = kActNone;
 }
@@ -177,6 +206,7 @@ void Online::job_run(void* self) {
       o->state_.checked = true;
       o->state_.check = r;
     }
+    if (what == kActPlay) o->stream_->end();
     if (what == kActSignIn) {
       platform::Lock lock(o->mutex_);
       wipe(&o->password_);
@@ -191,6 +221,8 @@ void Online::job_run(void* self) {
     case kActSignIn: o->run_sign_in(&api); break;
     case kActQuickConnect: o->run_quick_connect(&api); break;
     case kActMeasure: o->run_measure(&api); break;
+    case kActLibrary: o->run_library(&api); break;
+    case kActPlay: o->run_play(&api); break;
     case kActSignOut: {
       // The console forgets the token even when the server cannot be told.
       if (!api.sign_out(session).ok()) LOGW("the server was not told about the sign-out");
@@ -201,6 +233,9 @@ void Online::job_run(void* self) {
         o->session_ = Session();
         o->state_.signed_in = o->state_.verified = o->state_.measured = false;
         o->state_.user_name.clear();
+        o->videos_.clear();
+        o->state_.library_version++;
+        o->state_.library_total = o->state_.library_start = 0;
       }
       o->finish(ApiResult());
       break;
@@ -303,5 +338,56 @@ void Online::run_measure(JellyfinApi* api) {
     state_.ciphers = ciphers;
     state_.download = r.ok() ? speed : 0;
   }
+  finish(r);
+}
+
+void Online::run_library(JellyfinApi* api) {
+  Session s;
+  int start, total;
+  {
+    platform::Lock lock(mutex_);
+    s = session_;
+    start = start_;
+  }
+  std::vector<VideoItem> found;
+  const ApiResult r = api->list_videos(s, start, kPage, &found, &total);
+  if (r.ok()) {
+    platform::Lock lock(mutex_);
+    videos_.swap(found);
+    state_.library_version++;
+    state_.library_total = total;
+    state_.library_start = start;
+  }
+  finish(r);
+}
+
+bool Online::on_stream(void* self, const char* data, size_t size) {
+  return static_cast<Online*>(self)->stream_->write(data, size);
+}
+
+void Online::run_play(JellyfinApi* api) {
+  Session s;
+  std::string item;
+  {
+    platform::Lock lock(mutex_);
+    s = session_;
+    item = item_;
+  }
+  uint8_t id[16];
+  ApiResult r;
+  bool stopped = false;  // read before end(): the player cancels too once it has nothing left
+  std::string play_id;
+  if (platform::random_bytes(id, sizeof id)) {
+    for (size_t i = 0; i < sizeof id; i++) play_id += format("%02x", unsigned(id[i]));
+    r = api->stream(s, item, play_id, on_stream, this);
+    stopped = cancel_;
+    LOGI("stream: error %d, http %d, status %d", int(r.error), int(r.http), r.status);
+  } else {
+    r.error = kApiServer;
+  }
+  stream_->end();
+  // The server would go on converting for a while otherwise.
+  if (r.http != kHttpConnect && r.http != kHttpDns && !play_id.empty()) api->stop_stream(s, play_id);
+  if (stopped) r = ApiResult();  // the user stopped: not an error
   finish(r);
 }

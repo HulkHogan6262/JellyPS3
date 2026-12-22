@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 (unreleased)
+
+- Films tab: films and episodes of the server, 100 at a time, and their playback. The server sends
+  H.264 and AAC as they are when the console can decode them, and converts the rest to at most 1080p,
+  30 pictures per second and 10 Mbit/s. Circle stops, and tells the server to stop converting.
+- 16 MB of reserve against slow moments of the network; playback pauses to refill it.
+- Not there yet: pause, seeking, resuming, subtitles, choice of tracks, progress sent to the server.
+- The "Project status" tab is gone: the README holds it.
+
 ## 0.6.0 (unreleased)
 
 - Sound for the built-in clip: AAC decoded by FFmpeg 8.1, pictures synchronised with what is heard.

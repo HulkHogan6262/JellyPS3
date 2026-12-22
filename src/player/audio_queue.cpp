@@ -10,7 +10,7 @@ void AudioQueue::reset() {
   platform::Lock lock(mutex_);
   ring_.assign(kCapacity * 2, 0);
   head_ = count_ = last_block_ = 0;
-  have_start_ = reading_ = starved_ = false;
+  have_start_ = reading_ = starved_ = skipping_ = false;
   start_pts_ = written_ = read_ = heard_us_ = heard_pts_ = 0;
   underruns_ = 0;
   cancelled_ = ended_ = playing_ = false;
@@ -39,12 +39,15 @@ bool AudioQueue::push(const float* s, size_t frames) {
 }
 
 bool AudioQueue::write(const float* s, size_t frames, uint64_t pts) {
-  if (!have_start_) {
+  uint64_t expected;
+  {
     platform::Lock lock(mutex_);
-    have_start_ = true;
-    start_pts_ = pts;
+    if (!have_start_) {
+      have_start_ = true;
+      start_pts_ = pts;
+    }
+    expected = start_pts_ + ticks(written_);
   }
-  const uint64_t expected = start_pts_ + ticks(written_);
   if (pts > expected + kTolerance) {
     if (!push(nullptr, samples(pts - expected))) return false;
   } else if (pts + kTolerance < expected) {
@@ -72,7 +75,10 @@ void AudioQueue::read(float* out, size_t frames, size_t delay) {
   memset(out + n * 2, 0, (frames - n) * 2 * sizeof(float));
   count_ -= n;
   if (!have_start_) return;
-  if (n < frames && !ended_) {
+  if (n == frames) skipping_ = false;
+  const bool silence = ended_ || skipping_;
+  if (skipping_) written_ += frames - n;  // sound that comes late is cut
+  if (n < frames && !silence) {
     if (!starved_) underruns_++;
     starved_ = true;
   } else {
@@ -80,11 +86,11 @@ void AudioQueue::read(float* out, size_t frames, size_t delay) {
   }
   // At the end of the stream the silence counts, so that the last pictures are shown.
   const uint64_t begin = read_;
-  read_ += ended_ ? frames : n;
+  read_ += silence ? frames : n;
   heard_us_ = platform::time_us();
   const uint64_t pts = start_pts_ + ticks(begin), late = ticks(delay);
   heard_pts_ = pts > late ? pts - late : 0;
-  last_block_ = ended_ ? frames : n;
+  last_block_ = silence ? frames : n;
   reading_ = true;
 }
 
@@ -95,6 +101,21 @@ bool AudioQueue::clock(uint64_t now, uint64_t* pts) const {
   const uint64_t passed = now > heard_us_ ? (now - heard_us_) * 9 / 100 : 0, most = ticks(last_block_);
   *pts = heard_pts_ + (passed < most ? passed : most);
   return true;
+}
+
+void AudioQueue::skip_missing() {
+  platform::Lock lock(mutex_);
+  if (!count_) skipping_ = true;
+}
+
+bool AudioQueue::low() const {
+  platform::Lock lock(mutex_);
+  return have_start_ && !ended_ && !skipping_ && count_ < 4800;
+}
+
+bool AudioQueue::full() const {
+  platform::Lock lock(mutex_);
+  return count_ == kCapacity;
 }
 
 bool AudioQueue::empty() const {

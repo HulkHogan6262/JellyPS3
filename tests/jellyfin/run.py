@@ -5,7 +5,9 @@
 
 The server listens on 127.0.0.1 only and is destroyed afterwards. Its address is
 written to DATA_DIR/tmp/api-test.cfg. With JELLYPS3_APP=1, the application's settings
-are prepared too; with JELLYPS3_APP=session it starts signed in. Accounts: tester / "pass \\"é word", and nopass without a password.
+are prepared too; with JELLYPS3_APP=session it starts signed in. Two generated films of 20 s: "Direct"
+(H.264, AAC) can be sent as it is, "Convert" (HEVC 10 bits, E-AC3 5.1) cannot.
+Accounts: tester / "pass \\"é word", and nopass without a password.
 """
 import json
 import os
@@ -29,8 +31,20 @@ def podman(*args):
     return subprocess.run(["podman", *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-box = podman("run", "-d", "--rm", "-p", "127.0.0.1::8096", "--tmpfs", "/config", "--tmpfs", "/cache", image)
+box = podman("run", "-d", "--rm", "-p", "127.0.0.1::8096", "--tmpfs", "/config", "--tmpfs", "/cache", "--tmpfs", "/media", image)
 try:
+    source = ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=24,drawbox=x=iw/3:y=ih/3:w=iw/3:"
+              "h=ih/3:color=white:t=fill:enable='lt(mod(t,1),0.08)'", "-f", "lavfi", "-i",
+              "sine=frequency=440:beep_factor=4:sample_rate=48000", "-t", "20"]
+    films = {"Direct": ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-level", "4.1",
+                        "-refs", "4", "-b:v", "8M", "-c:a", "aac", "-ac", "2"],
+             "Convert": ["-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-preset", "ultrafast", "-b:v", "6M",
+                         "-c:a", "eac3", "-ac", "6"]}
+    encoders = []
+    for name, options in films.items():
+        podman("exec", box, "mkdir", "-p", f"/media/{name} (2001)")
+        encoders.append(subprocess.Popen(["podman", "exec", box, "/usr/lib/jellyfin-ffmpeg/ffmpeg", *source, *options,
+                                          f"/media/{name} (2001)/{name} (2001).mkv"], stderr=subprocess.DEVNULL))
     base = "http://" + podman("port", box, "8096").splitlines()[0]
 
     def call(method, path, body=None, token=None):
@@ -56,6 +70,21 @@ try:
     call("POST", "/Startup/Complete")
     admin = call("POST", "/Users/AuthenticateByName", {"Username": "tester", "Pw": PASSWORD})["AccessToken"]
     call("POST", "/Users/New", {"Name": "nopass"}, admin)
+    if any(e.wait() for e in encoders):
+        sys.exit("cannot generate the films")
+    call("POST", "/Library/VirtualFolders?name=Films&collectionType=movies&refreshLibrary=true&paths=/media",
+         {"LibraryOptions": {"EnableInternetProviders": False, "PathInfos": [{"Path": "/media"}],
+                             # Or it finds real films with similar names on the Internet.
+                             "TypeOptions": [{"Type": "Movie", "MetadataFetchers": [], "ImageFetchers": []}]}}, admin)
+    for i in range(120):
+        if i % 10 == 9:  # a request made during the scan of the first start is lost
+            call("POST", "/Library/Refresh", token=admin)
+        found = call("GET", "/Items?recursive=true&includeItemTypes=Movie&fields=MediaSources", token=admin)["Items"]
+        if len(found) == 2 and all(f.get("RunTimeTicks") for f in found):
+            break
+        time.sleep(0.5)
+    else:
+        sys.exit(f"the films were not found: {json.dumps(found)}\n" + podman("logs", "--tail", "60", box))
 
     (data / "tmp").mkdir(parents=True, exist_ok=True)
     (data / "tmp/api-test.cfg").write_text(base)
@@ -68,7 +97,11 @@ try:
             me = call("GET", "/Users/Me", token=admin)
             text = f"server={base}\ntoken={admin}\nuser_id={me['Id']}\nuser_name=tester\n".encode()
             (data / "config/session.cfg").write_bytes(text + b"#crc=%08x\n" % zlib.crc32(text))
+    os.environ["JELLYFIN_BOX"], os.environ["JELLYFIN_URL"], os.environ["JELLYFIN_TOKEN"] = box, base, admin
     status = subprocess.run(command).returncode
 finally:
     subprocess.run(["podman", "kill", box], capture_output=True)
+    if os.environ.get("JELLYPS3_APP"):  # or the next tests in this RPCS3 find the session
+        for name in ("settings.cfg", "session.cfg"):
+            (data / "config" / name).unlink(missing_ok=True)
 sys.exit(status)

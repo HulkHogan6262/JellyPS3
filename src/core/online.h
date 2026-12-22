@@ -6,9 +6,10 @@
 
 #include "core/job_queue.h"
 #include "jellyfin/api.h"
+#include "player/byte_queue.h"
 #include "tls/cipher_speed.h"
 
-enum Activity { kActNone, kActCheck, kActRestore, kActSignIn, kActQuickConnect, kActSignOut, kActMeasure };
+enum Activity { kActNone, kActCheck, kActRestore, kActSignIn, kActQuickConnect, kActSignOut, kActMeasure, kActLibrary, kActPlay };
 
 struct OnlineState {
   Activity activity = kActNone;
@@ -25,6 +26,10 @@ struct OnlineState {
   std::string user_name;
   std::string code;        // Quick Connect code to show, empty before it is known
   ApiResult account;       // result of the last account action
+
+  int library_version = 0;  // changes when videos() does
+  int library_total = 0, library_start = 0;
+  ApiResult library;        // last listing or playback
 
   bool measured = false;
   float download = 0;      // MB/s
@@ -47,6 +52,11 @@ class Online {
   bool quick_connect();
   bool sign_out();
   bool measure();
+  static const int kPage = 100;
+  bool list_videos(int start);
+  std::vector<VideoItem> videos();
+  // Fills `out` until the end of the video or cancel(). `out` must outlive the action.
+  bool play(const std::string& item, ByteQueue* out);
   void cancel();
 
  private:
@@ -63,6 +73,9 @@ class Online {
   void run_sign_in(JellyfinApi* api);
   void run_quick_connect(JellyfinApi* api);
   void run_measure(JellyfinApi* api);
+  void run_library(JellyfinApi* api);
+  void run_play(JellyfinApi* api);
+  static bool on_stream(void* self, const char* data, size_t size);
   void adopt(const Session& session);
   void forget_session();  // network thread
 
@@ -74,4 +87,8 @@ class Online {
   OnlineState state_;
   Session session_;
   std::string user_, password_;
+  std::vector<VideoItem> videos_;
+  int start_ = 0;
+  std::string item_;
+  ByteQueue* stream_ = nullptr;
 };

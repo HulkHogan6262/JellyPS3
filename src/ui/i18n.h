@@ -5,10 +5,10 @@
   X(TabSystem, "System", "Système")                                                            \
   X(TabNetwork, "Network", "Réseau")                                                          \
   X(TabAccount, "Account", "Compte")                                                           \
+  X(TabLibrary, "Films", "Films")                                                              \
   X(TabStorage, "Storage", "Stockage")                                                         \
   X(TabVideo, "Video", "Vidéo")                                                                \
   X(TabPad, "Controller", "Manette")                                                           \
-  X(TabAbout, "Project status", "État du projet")                                              \
   X(Resolution, "Video output", "Sortie vidéo")                                                \
   X(FrameRate, "Frame rate", "Images par seconde")                                             \
   X(MainMemory, "Main memory in use", "Mémoire principale utilisée")                           \
@@ -29,14 +29,6 @@
   X(Unavailable, "Not available", "Non disponible")                                            \
   X(PadConnected, "Press any button", "Appuyez sur une touche")                                \
   X(PadMissing, "No controller connected", "Aucune manette connectée")                         \
-  X(AboutNow, "Working in this version", "Fonctionnel dans cette version")                     \
-  X(AboutNow1, "Interface, controller, storage, settings", "Interface, manette, stockage, réglages") \
-  X(AboutNow2, "Encrypted connection, Jellyfin sign-in", "Connexion chiffrée, compte Jellyfin")          \
-  X(AboutNext, "Not available yet", "Pas encore disponible")                                   \
-  X(AboutNext3, "Media library", "Bibliothèque multimédia")                                    \
-  X(AboutNext4, "Video playback", "Lecture vidéo")                                             \
-  X(AboutLegal, "Free software, GPL-3.0-or-later. Not affiliated with Jellyfin or Sony.",      \
-    "Logiciel libre, GPL-3.0-or-later. Sans lien avec Jellyfin ni Sony.")                      \
   X(HintTabs, "Change tab", "Changer d'onglet")                                                \
   X(HintLanguage, "Language", "Langue")                                                        \
   X(HintRetest, "Run the check again", "Relancer la vérification")                             \
@@ -92,6 +84,13 @@
   X(PlayGaps, "sound gaps", "coupures du son")                                                 \
   X(PlaySilent, "no sound", "pas de son")                                                      \
   X(PlayDropped, "dropped", "perdues")                                                         \
+  X(LibNeedAccount, "First sign in, in the Account tab.", "Connectez-vous d'abord dans l'onglet Compte.") \
+  X(LibEmpty, "No film or episode found.", "Aucun film ni épisode trouvé.")                    \
+  X(HintPlay, "Play", "Lire")                                                                  \
+  X(HintRefresh, "Refresh", "Actualiser")                                                      \
+  X(HintPage, "Page", "Page")                                                                  \
+  X(PlayWait, "Loading...", "Chargement...")                                                   \
+  X(PlayWaits, "waits", "attentes")                                                            \
   X(Keyboard, "Keyboard", "Clavier")                                                           \
   X(ErrKeyboard, "The console refused to open it", "La console a refusé de l'ouvrir")          \
   X(ErrCancelled, "Cancelled", "Annulé")                                                       \

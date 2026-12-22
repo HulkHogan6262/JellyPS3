@@ -33,7 +33,8 @@ struct HttpRequest {
   bool (*sink)(void* arg, const char* data, size_t size) = nullptr;
   void* sink_arg = nullptr;
   size_t max_response = 4 * 1024 * 1024;
-  uint32_t connect_timeout_ms = 10000, timeout_ms = 30000;
+  uint32_t connect_timeout_ms = 10000;
+  uint32_t timeout_ms = 30000;  // for everything; 0: no limit, but give up after a minute of silence
   bool allow_http = false;  // the user chose http://; still limited to local addresses
   const std::atomic<bool>* cancel = nullptr;
 };

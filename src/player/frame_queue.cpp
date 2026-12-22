@@ -67,9 +67,9 @@ bool FrameQueue::present(uint64_t clock, Frame* out) {
 
 bool FrameQueue::filled() const {
   platform::Lock lock(mutex_);
-  int ready = 0;
-  for (int i = 0; i < count_; i++) ready += slots_[i].state == kReady;
-  return count_ && ready == count_;
+  for (int i = 0; i < count_; i++)
+    if (slots_[i].state != kReady && slots_[i].state != kShown) return false;
+  return count_ != 0;
 }
 
 bool FrameQueue::empty() const {

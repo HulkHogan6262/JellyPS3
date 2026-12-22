@@ -7,6 +7,7 @@
 
 #include "player/audio_decoder.h"
 #include "player/audio_queue.h"
+#include "player/byte_queue.h"
 #include "player/frame_queue.h"
 #include "player/ts_demux.h"
 
@@ -15,6 +16,8 @@ class Player : private TsSink {
   ~Player() { stop(); }
   // `memory` receives the pictures; it must stay valid until stop().
   bool start(const std::string& path, int level, int loops, void* memory, size_t size);
+  // Same, from a stream being received. `stream` must be cancelled before stop().
+  bool start(ByteQueue* stream, int level, void* memory, size_t size);
   void stop();
   bool active() const { return started_; }
   bool finished(uint64_t now_us) const;  // everything was shown, or an error happened
@@ -24,10 +27,14 @@ class Player : private TsSink {
   uint32_t error() const { return error_; }
   int shown() const { return queue_.shown(); }
   int dropped() const { return queue_.dropped(); }
+  bool waiting() const { return !clock_running_; }  // filling up, at the start or after a slow moment
+  int waits() const { return waits_; }              // how often that happened during the playback
   bool has_sound() const { return sound_; }
   int sound_gaps() const { return audio_.underruns(); }
 
  private:
+  bool begin(int level, void* memory, size_t size);
+  bool ready(uint64_t now_us);
   static void thread_main(void* self);
   void run();
   bool on_video(std::string* data, uint64_t pts) override;
@@ -39,13 +46,16 @@ class Player : private TsSink {
   std::unique_ptr<AudioOutput> output_;
   platform::Thread thread_;
   std::string path_;
+  ByteQueue* stream_ = nullptr;
   int level_ = 0, loops_ = 0;
   bool started_ = false;
   std::atomic<bool> cancel_{false}, decoded_{false}, sound_{false};
   std::atomic<uint32_t> error_{0};
 
   // Main thread.
-  bool clock_running_ = false;
+  bool clock_running_ = false, clock_set_ = false;
+  int waits_ = 0;
+  uint64_t full_us_ = 0;
   uint64_t clock_us_ = 0, clock_pts_ = 0;
   uint64_t clock(uint64_t now_us) const;
 

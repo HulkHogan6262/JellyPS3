@@ -18,6 +18,19 @@ class Json {
     const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, key);
     return cJSON_IsString(v) && v->valuestring ? v->valuestring : "";
   }
+  const cJSON* array(const char* key) const {
+    const cJSON* a = cJSON_GetObjectItemCaseSensitive(root_, key);
+    return cJSON_IsArray(a) ? a->child : nullptr;
+  }
+  int number(const char* key) const { return int(number(root_, key)); }
+  static double number(const cJSON* o, const char* key) {
+    const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, key);
+    return cJSON_IsNumber(v) ? v->valuedouble : 0;
+  }
+  static std::string text(const cJSON* o, const char* key) {
+    const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, key);
+    return cJSON_IsString(v) && v->valuestring ? v->valuestring : "";
+  }
   bool is_true(const char* key) const { return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root_, key)); }
 
  private:
@@ -192,6 +205,73 @@ ApiResult JellyfinApi::sign_out(const Session& session) {
   q.content_type = "application/json";
   HttpResponse r;
   return send(q, &r);
+}
+
+ApiResult JellyfinApi::list_videos(const Session& session, int start, int limit, std::vector<VideoItem>* out,
+                                   int* total) {
+  out->clear();
+  *total = 0;
+  ApiResult result;
+  if (session.server != server_) {
+    result.error = kApiSession;
+    return result;
+  }
+  HttpRequest q = request(format("/Items?userId=%s&recursive=true&includeItemTypes=Movie,Episode&sortBy=SeriesSortName,"
+                                 "ParentIndexNumber,IndexNumber,SortName&startIndex=%d&limit=%d&enableImages=false"
+                                 "&enableUserData=false&isMissing=false",
+                                 session.user_id.c_str(), start, limit), session.token);
+  q.max_response = 2 * 1024 * 1024;
+  q.timeout_ms = 30000;  // a large library on a small server
+  HttpResponse r;
+  result = send(q, &r);
+  if (!result.ok()) return result;
+  const Json j(r.body);
+  *total = j.number("TotalRecordCount");
+  for (const cJSON* i = j.array("Items"); i; i = i->next) {
+    VideoItem v;
+    v.id = Json::text(i, "Id");
+    v.name = Json::text(i, "Name");
+    v.year = int(Json::number(i, "ProductionYear"));
+    v.seconds = uint32_t(Json::number(i, "RunTimeTicks") / 1e7);
+    const std::string series = Json::text(i, "SeriesName");
+    if (!series.empty())
+      v.name = series + format("  %dx%02d  ", int(Json::number(i, "ParentIndexNumber")), int(Json::number(i, "IndexNumber"))) + v.name;
+    if (plain_token(v.id)) out->push_back(v);
+  }
+  LOGI("library: %d of %d videos from %d", int(out->size()), *total, start);
+  return result;
+}
+
+ApiResult JellyfinApi::stream(const Session& session, const std::string& item, const std::string& play_id,
+                              bool (*sink)(void*, const char*, size_t), void* arg) {
+  ApiResult result;
+  if (session.server != server_ || !plain_token(item) || !plain_token(play_id)) {
+    result.error = kApiSession;
+    return result;
+  }
+  // What the console was measured to decode (docs/FEASIBILITY.md). 30 pictures a second
+  // leaves the decoder a margin of two.
+  HttpRequest q = request("/Videos/" + item + "/stream.ts?static=false&mediaSourceId=" + item + "&deviceId=" + device_id_ +
+                          "&playSessionId=" + play_id +
+                          "&videoCodec=h264&profile=high&level=41&maxRefFrames=4&maxVideoBitDepth=8"
+                          "&maxWidth=1920&maxHeight=1080&maxFramerate=30&videoBitRate=10000000&deInterlace=true"
+                          "&audioCodec=aac&audioBitRate=192000&maxAudioChannels=2&audioSampleRate=48000&context=Streaming",
+                          session.token);
+  q.sink = sink;
+  q.sink_arg = arg;
+  q.timeout_ms = 0;
+  HttpResponse r;
+  return send(q, &r);
+}
+
+void JellyfinApi::stop_stream(const Session& session, const std::string& play_id) {
+  if (session.server != server_) return;
+  HttpRequest q = request("/Videos/ActiveEncodings?deviceId=" + device_id_ + "&playSessionId=" + play_id, session.token);
+  q.method = "DELETE";
+  q.cancel = nullptr;
+  q.connect_timeout_ms = q.timeout_ms = 3000;
+  HttpResponse r;
+  send(q, &r);
 }
 
 ApiResult JellyfinApi::measure_speed(const Session& session, uint32_t bytes, float* mb_per_s) {

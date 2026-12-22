@@ -23,7 +23,7 @@ class FrameQueue : public VideoOutput {
   // To call once per screen refresh. Returns the picture due at `clock` (90 kHz), or the
   // previous one. Its memory stays untouched for two more calls: the display may be reading it.
   bool present(uint64_t clock, Frame* out);
-  bool filled() const;          // no room left: playback can start
+  bool filled() const;          // no room left, counting the picture on screen
   bool empty() const;           // nothing more to show
   bool first_pts(uint64_t* pts) const;
   int shown() const { return shown_; }

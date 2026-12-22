@@ -5,6 +5,7 @@
 #include "platform/platform.h"
 #include "player/audio_decoder.h"
 #include "player/audio_queue.h"
+#include "player/byte_queue.h"
 #include "player/h264.h"
 #include "player/player.h"
 #include "player/ts_demux.h"
@@ -219,6 +220,38 @@ TEST(audio_queue_keeps_time) {
   CHECK(!q.write(s.data(), 9600, 0));
 }
 
+static void fill_queue(void* arg) {
+  ByteQueue* q = static_cast<ByteQueue*>(arg);
+  std::string piece(100000, 0);
+  for (int i = 0; i < 300; i++) {
+    for (size_t k = 0; k < piece.size(); k++) piece[k] = char((i * piece.size() + k) % 251);
+    if (!q->write(piece.data(), piece.size())) return;
+  }
+  q->end();
+}
+
+TEST(byte_queue_passes_everything) {
+  ByteQueue q;
+  q.reset();
+  platform::Thread t;
+  CHECK(t.start("fill", fill_queue, &q, 64 * 1024));
+  std::vector<uint8_t> out(70001);
+  size_t total = 0, n;
+  bool same = true;
+  while ((n = q.read(out.data(), out.size())) != 0) {  // 30 MB through 16
+    for (size_t i = 0; i < n; i += 97) same = same && out[i] == (total + i) % 251;
+    total += n;
+  }
+  t.join();
+  CHECK(same && total == 30000000 && q.size() == 0);
+  q.reset();
+  CHECK(t.start("fill", fill_queue, &q, 64 * 1024));  // blocks on a full queue
+  platform::sleep_us(200000);
+  q.cancel();
+  t.join();
+  CHECK(q.read(out.data(), 10) == 0);
+}
+
 // Only the console has a decoder: elsewhere the report must say so.
 TEST(video_decoder) {
   VideoDecoder* d = VideoDecoder::create();
@@ -234,4 +267,71 @@ TEST(video_decoder) {
     CHECK(r.error == VideoReport::kOk && r.fps > 0 && r.memory > 0);
     CHECK(r.exact);
   }
+}
+
+TEST(audio_queue_skips_missing_sound) {
+  static AudioQueue q;
+  q.reset();
+  std::vector<float> in(4800 * 2, 0.5f), out(4800 * 2);
+  q.write(in.data(), 4800, 90000);
+  q.play();
+  q.skip_missing();  // there is sound: no effect
+  q.read(out.data(), 4800, 0);
+  q.read(out.data(), 4800, 0);
+  uint64_t t = 0;
+  CHECK(q.clock(platform::time_us() + 1000000, &t) && t == 99000 && q.underruns() == 1);
+  q.skip_missing();
+  q.read(out.data(), 4800, 0);
+  CHECK(out[0] == 0 && q.clock(platform::time_us() + 1000000, &t) && t == 108000 && q.underruns() == 1);
+  q.write(in.data(), 4800, 103500);  // half of it is too late
+  q.read(out.data(), 2400, 0);
+  CHECK(out[0] == 0.5f && q.empty() && q.clock(platform::time_us() + 1000000, &t) && t == 112500);
+}
+
+TEST(player_waits_for_the_network) {
+  VideoDecoder* d = VideoDecoder::create();
+  const bool available = d != nullptr;
+  delete d;
+  if (!available) return;
+  std::string clip;
+  CHECK(read_file(std::string(platform::resource_dir()) + kVideoClips[1].name, &clip, 16 * 1024 * 1024));
+  std::string memory(FrameQueue::kMaxFrames * FrameQueue::kFrameSize, 0);
+  static ByteQueue stream;
+  stream.reset();
+  const size_t part = clip.size() / 188 * 6 / 10 * 188;
+  stream.write(clip.data(), part);
+  Player p;
+  CHECK(p.start(&stream, kVideoClips[1].level, &memory[0], memory.size()));
+  FrameQueue::Frame f;
+  const uint64_t limit = platform::time_us() + 25000000;
+  while (!p.finished(platform::time_us()) && platform::time_us() < limit) {
+    p.frame(platform::time_us(), &f);
+    if (p.waits() == 1 && !stream.ended()) {
+      platform::sleep_us(500000);
+      stream.write(clip.data() + part, clip.size() - part);
+      stream.end();
+    }
+    platform::sleep_us(5000);
+  }
+  CHECK(p.error() == 0 && p.waits() == 1);
+  CHECK(p.shown() + p.dropped() == 48 && p.dropped() < 4);
+  stream.cancel();
+  p.stop();
+
+  // Sound that ends long before the picture.
+  std::string cut = clip.substr(0, part);
+  for (size_t at = part; at + 188 <= clip.size(); at += 188)
+    if (((clip[at + 1] & 0x1F) << 8 | uint8_t(clip[at + 2])) != 0x101) cut.append(clip, at, 188);
+  CHECK(cut.size() < clip.size());
+  stream.reset();
+  stream.write(cut.data(), cut.size());  // not ended: it must not depend on it
+  CHECK(p.start(&stream, kVideoClips[1].level, &memory[0], memory.size()));
+  const uint64_t end = platform::time_us() + 10000000;
+  while (p.shown() + p.dropped() < 44 && platform::time_us() < end) {
+    p.frame(platform::time_us(), &f);
+    platform::sleep_us(5000);
+  }
+  CHECK(p.error() == 0 && p.shown() + p.dropped() >= 44);
+  stream.cancel();
+  p.stop();
 }

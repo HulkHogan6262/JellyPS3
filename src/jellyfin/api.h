@@ -2,6 +2,7 @@
 // Written against, and tested with, Jellyfin 12.4.
 #pragma once
 #include <string>
+#include <vector>
 
 #include "network/http_client.h"
 
@@ -42,6 +43,12 @@ struct QuickConnect {
   bool authorized = false;
 };
 
+struct VideoItem {
+  std::string id, name;  // name to display, with the series and the numbers for an episode
+  int year = 0;
+  uint32_t seconds = 0;
+};
+
 class JellyfinApi {
  public:
   JellyfinApi(HttpClient* http, const std::string& server, const std::string& device_id,
@@ -55,6 +62,14 @@ class JellyfinApi {
   ApiResult quick_connect_finish(const QuickConnect& state, Session* out);
   ApiResult check_session(Session* session);  // refreshes the user name
   ApiResult sign_out(const Session& session);
+  // Films and episodes the user can see, in alphabetical order.
+  ApiResult list_videos(const Session& session, int start, int limit, std::vector<VideoItem>* out, int* total);
+  // Receives a transport stream the console can decode; the server converts only what it must.
+  // Lasts as long as the playback. `sink` as in HttpRequest.
+  ApiResult stream(const Session& session, const std::string& item, const std::string& play_id,
+                   bool (*sink)(void*, const char*, size_t), void* arg);
+  // Tells the server to stop converting. Ignores `cancel`: it follows a cancelled stream.
+  void stop_stream(const Session& session, const std::string& play_id);
   // Downloads random bytes; the rate excludes the time before the first one.
   ApiResult measure_speed(const Session& session, uint32_t bytes, float* mb_per_s);
 

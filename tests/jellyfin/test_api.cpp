@@ -5,6 +5,9 @@
 #include "core/online.h"
 #include "core/storage.h"
 #include "platform/platform.h"
+#include "player/frame_queue.h"
+#include "player/player.h"
+#include "player/ts_demux.h"
 #include "utils/file.h"
 #include "utils/text.h"
 
@@ -150,4 +153,86 @@ TEST(api_session_survives_restart) {
     o.stop();  // the deletion is queued
     CHECK(!file_exists(file));
   }
+}
+
+struct Units : public TsSink {
+  int video = 0, audio = 0;
+  TsDemuxer demuxer{this};
+  bool on_video(std::string*, uint64_t) override { return ++video; }
+  bool on_audio(std::string*, uint64_t) override { return ++audio; }
+};
+static bool demux(void* arg, const char* data, size_t size) {
+  return static_cast<Units*>(arg)->demuxer.push(reinterpret_cast<const uint8_t*>(data), size);
+}
+
+TEST(api_streams) {
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  std::vector<VideoItem> v;
+  int total = 0;
+  CHECK(api().list_videos(s, 0, 100, &v, &total).ok() && v.size() == 2 && total == 2);
+  if (v.size() != 2) return;
+  CHECK(v[0].name.compare(0, 7, "Convert") == 0 && v[0].year == 2001 && v[0].seconds == 20);
+  std::vector<VideoItem> one;
+  CHECK(api().list_videos(s, 1, 1, &one, &total).ok() && one.size() == 1 && one[0].id == v[1].id && total == 2);
+  for (int i = 0; i < 2; i++) {
+    Units u;
+    const std::string id(32, char('a' + i));
+    CHECK(api().stream(s, v[i].id, id, demux, &u).ok());
+    u.demuxer.finish();
+    printf("  %s: %d pictures, %d sound packets\n", v[i].name.c_str(), u.video, u.audio);
+    CHECK(u.video == 480 && u.audio > 20 && u.demuxer.errors() == 0);
+    api().stop_stream(s, id);
+  }
+  Units u;
+  CHECK(!api().stream(s, "00000000000000000000000000000000", std::string(32, 'c'), demux, &u).ok());
+  CHECK(!api().stream(s, "../../Users", std::string(32, 'c'), demux, &u).ok());
+}
+
+// As the application does it: network thread, reserve, decoder, clock.
+TEST(api_plays_a_film) {
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  close_http();
+  VideoDecoder* d = VideoDecoder::create();
+  const bool available = d != nullptr;
+  delete d;
+  static ByteQueue stream;
+  Online o;
+  CHECK(o.start(server(), kDevice));
+  settle(&o);
+  CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
+  CHECK(o.list_videos(0) && settle(&o).library_total == 2);
+  const std::vector<VideoItem> v = o.videos();
+  if (v.size() != 2) return;
+  // Stopped by the user while the server is converting.
+  stream.reset();
+  CHECK(o.play(v[0].id, &stream) && !o.play(v[1].id, &stream));
+  for (int i = 0; i < 500 && !stream.size(); i++) platform::sleep_us(10000);
+  CHECK(stream.size() > 0);
+  stream.cancel();
+  o.cancel();
+  CHECK(settle(&o).library.ok());
+  // Refused by the server: the reason survives the player giving up at once.
+  stream.reset();
+  CHECK(o.play("00000000000000000000000000000000", &stream));
+  for (int i = 0; i < 500 && !stream.ended(); i++) platform::sleep_us(10000);
+  o.cancel();
+  CHECK(stream.size() == 0);
+  CHECK(settle(&o).library.error == kApiServer && o.state().library.status >= 400);
+  if (!available) return;
+  std::string memory(FrameQueue::kMaxFrames * FrameQueue::kFrameSize, 0);
+  Player p;
+  stream.reset();
+  CHECK(o.play(v[0].id, &stream) && p.start(&stream, 41, &memory[0], memory.size()));
+  FrameQueue::Frame f;
+  const uint64_t limit = platform::time_us() + 40000000;
+  while (!p.finished(platform::time_us()) && platform::time_us() < limit) {
+    p.frame(platform::time_us(), &f);
+    platform::sleep_us(8000);
+  }
+  CHECK(p.error() == 0 && p.has_sound() && p.sound_gaps() == 0);
+  CHECK(p.shown() + p.dropped() == 480 && p.dropped() < 10);
+  p.stop();
+  CHECK(settle(&o).library.ok());
 }

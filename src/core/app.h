@@ -30,7 +30,7 @@ struct TextRequest {
 
 class App {
  public:
-  enum Tab { kTabSystem, kTabNetwork, kTabAccount, kTabStorage, kTabVideo, kTabPad, kTabAbout, kTabCount };
+  enum Tab { kTabSystem, kTabNetwork, kTabAccount, kTabLibrary, kTabStorage, kTabVideo, kTabPad, kTabCount };
   static const uint32_t kClearColor = 0x0B0A14;
 
   App();
@@ -82,7 +82,9 @@ class App {
   void draw_video(DrawList* l);
   static void job_video(void* self);
   void draw_pad(DrawList* l);
-  void draw_about(DrawList* l);
+  void draw_library(DrawList* l);
+  void update_library(uint32_t hit, uint32_t nav);
+  void end_playback();
 
   JobQueue io_;
   Online online_;
@@ -102,7 +104,14 @@ class App {
   StorageReport storage_;    // owned by the job while kStorageRunning
   std::atomic<int> storage_state_;
   JobQueue video_queue_;
+  ByteQueue stream_;  // outlives the player and the network thread
   Player player_;
+  bool streaming_ = false;   // the playback comes from the server
+  uint64_t played_since_ = 0;
+  std::string played_name_;
+  std::vector<VideoItem> videos_;
+  int videos_version_ = 0, selected_ = 0;
+  bool asked_videos_ = false;
   bool picture_ = false, played_ = false;  // a picture is on screen; a playback has ended
   uint64_t now_ = 0;
   VideoReport video_[2];     // owned by the job while kVideoRunning

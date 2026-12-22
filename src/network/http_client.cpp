@@ -27,6 +27,9 @@ struct Transfer {
 
 size_t on_body(char* data, size_t, size_t n, void* arg) {
   Transfer* t = static_cast<Transfer*>(arg);
+  long status = 0;
+  curl_easy_getinfo(t->curl, CURLINFO_RESPONSE_CODE, &status);
+  if (t->request->sink && status >= 300) return n;  // an error page is not the data asked for
   if (t->request->sink) return t->request->sink(t->request->sink_arg, data, n) ? n : 0;
   if (t->response->body.size() + n > t->request->max_response) {
     t->too_large = true;
@@ -217,6 +220,10 @@ void HttpClient::perform(const HttpRequest& req, HttpResponse* res) {
 
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, long(req.connect_timeout_ms));
   curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, long(req.timeout_ms));
+  if (!req.timeout_ms) {
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 60L);
+  }
   curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_body);
   curl_easy_setopt(c, CURLOPT_WRITEDATA, &t);
   curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);

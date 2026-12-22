@@ -9,7 +9,7 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
      Config <-+   |   +-> Input
                   v
               JobQueue (disk thread)    -> storage, settings, log
-              JobQueue (network thread) -> HttpClient -> curl -> mbedTLS
+              JobQueue (network thread) -> Online -> JellyfinApi -> HttpClient -> curl -> mbedTLS
 ```
 
 - **`platform/platform.h`** is the only door to the system for portable code. Code outside
@@ -23,6 +23,8 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
   `JobQueue`; its capacity is fixed and `push` fails when it is full.
 - **Network:** see [NETWORK.md](NETWORK.md). The client lives and dies on the network thread. At exit a
   flag cancels the request in progress.
+- **`Online`** owns that thread and the session. It runs one action at a time; the interface reads
+  an `OnlineState` snapshot, copied under a lock once per frame. `JellyfinApi` is blocking and stateless.
 - **Text input:** `App` asks through `take_text_request`; the platform shows its keyboard and answers
   with `text_entered`.
 - **Data shared with jobs:** `StorageReport` belongs to the job until `storage_state_` says it is
@@ -37,5 +39,7 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
 | Fonts embedded in the executable | Titles need glyphs at any time, and errors must be displayable without the disk |
 | `A8R8G8B8` render target | RPCS3 misorders blending inside a draw call with `X8R8G8B8` |
 | Same curl and mbedTLS on the PC as on the PS3 | Network tests under sanitizers exercise the code that ships |
+| cJSON, nesting limited to 64 | One small C file; the network thread has a 256 KB stack |
+| Session apart from the settings | Deleting it signs out; settings can be shared without a secret |
 | Text settings file with a CRC | Readable, and damage is detected instead of half applied |
 | Software renderer on desktop | Reference picture for the RSX output, no GPU needed for screenshots |

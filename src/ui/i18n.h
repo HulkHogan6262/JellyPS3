@@ -4,6 +4,7 @@
   X(Tagline, "Bring Jellyfin to your PlayStation 3", "Jellyfin sur votre PlayStation 3")       \
   X(TabSystem, "System", "Système")                                                            \
   X(TabNetwork, "Network", "Réseau")                                                          \
+  X(TabAccount, "Account", "Compte")                                                           \
   X(TabStorage, "Storage", "Stockage")                                                         \
   X(TabPad, "Controller", "Manette")                                                           \
   X(TabAbout, "Project status", "État du projet")                                              \
@@ -29,9 +30,8 @@
   X(PadMissing, "No controller connected", "Aucune manette connectée")                         \
   X(AboutNow, "Working in this version", "Fonctionnel dans cette version")                     \
   X(AboutNow1, "Interface, controller, storage, settings", "Interface, manette, stockage, réglages") \
-  X(AboutNow2, "Encrypted connection to a server", "Connexion chiffrée à un serveur")          \
+  X(AboutNow2, "Encrypted connection, Jellyfin sign-in", "Connexion chiffrée, compte Jellyfin")          \
   X(AboutNext, "Not available yet", "Pas encore disponible")                                   \
-  X(AboutNext2, "Jellyfin sign-in", "Connexion à Jellyfin")                                    \
   X(AboutNext3, "Media library", "Bibliothèque multimédia")                                    \
   X(AboutNext4, "Video playback", "Lecture vidéo")                                             \
   X(AboutLegal, "Free software, GPL-3.0-or-later. Not affiliated with Jellyfin or Sony.",      \
@@ -53,7 +53,6 @@
   X(NetEncryption, "Encryption", "Chiffrement")                                                \
   X(NetNoEncryption, "None: readable on your network", "Aucun : lisible sur votre réseau")     \
   X(NetTime, "Response time", "Temps de réponse")                                              \
-  X(NetJellyfin, "Jellyfin server found", "Serveur Jellyfin trouvé")                           \
   X(NetNotJellyfin, "Not a Jellyfin server", "Ce n'est pas un serveur Jellyfin")               \
   X(NetBadAddress, "This address is not valid", "Cette adresse n'est pas valide")              \
   X(NetKeyboardTitle, "Server address (https://...)", "Adresse du serveur (https://...)")      \
@@ -68,6 +67,38 @@
   X(ErrCertificate, "The server's certificate is not valid", "Le certificat du serveur n'est pas valide") \
   X(ErrClock, "Check the date and time of the console", "Vérifiez la date et l'heure de la console") \
   X(ErrProtocol, "The connection was interrupted", "La connexion a été interrompue")           \
+  X(ErrCancelled, "Cancelled", "Annulé")                                                       \
+  X(ErrRedirect, "The server sends elsewhere: enter its final address",                        \
+    "Le serveur renvoie ailleurs : saisissez son adresse finale")                              \
+  X(ErrCredentials, "Wrong user name or password", "Nom ou mot de passe incorrect")            \
+  X(ErrSession, "The session has ended, sign in again", "La session a pris fin, reconnectez-vous") \
+  X(ErrNoQuickConnect, "Quick Connect is turned off on this server",                           \
+    "Quick Connect est désactivé sur ce serveur")                                              \
+  X(ErrCodeExpired, "The code has expired", "Le code a expiré")                                \
+  X(ErrServer, "Unexpected answer from the server", "Réponse inattendue du serveur")           \
+  X(HintQuick, "Quick Connect", "Quick Connect")                                               \
+  X(HintPassword, "Password", "Mot de passe")                                                  \
+  X(HintMeasure, "Measure speed", "Mesurer le débit")                                          \
+  X(HintSignOut, "Sign out", "Se déconnecter")                                                 \
+  X(HintCancel, "Cancel", "Annuler")                                                           \
+  X(BtnCircle, "Circle", "Rond")                                                               \
+  X(AccNeedServer, "First enter a server address in the Network tab.",                         \
+    "Saisissez d'abord l'adresse d'un serveur dans l'onglet Réseau.")                          \
+  X(AccUser, "User", "Utilisateur")                                                            \
+  X(AccSignedOut, "Not signed in", "Non connecté")                                             \
+  X(AccUnverified, "server not reached", "serveur non joint")                                  \
+  X(AccState, "State", "État")                                                                 \
+  X(AccConnecting, "Connecting...", "Connexion...")                                            \
+  X(AccMeasuring, "Measuring...", "Mesure en cours...")                                        \
+  X(AccNameTitle, "User name", "Nom d'utilisateur")                                            \
+  X(AccPasswordTitle, "Password", "Mot de passe")                                              \
+  X(AccQuick1, "On a device already signed in to Jellyfin, open your profile,",                \
+    "Sur un appareil déjà connecté à Jellyfin, ouvrez votre profil,")                          \
+  X(AccQuick2, "choose Quick Connect and enter this code.", "choisissez Quick Connect et entrez ce code.") \
+  X(AccDownload, "Download from the server", "Téléchargement depuis le serveur")               \
+  X(AccAes128, "Decryption AES-128-GCM", "Déchiffrement AES-128-GCM")                          \
+  X(AccAes256, "Decryption AES-256-GCM", "Déchiffrement AES-256-GCM")                          \
+  X(AccChacha, "Decryption ChaCha20-Poly1305", "Déchiffrement ChaCha20-Poly1305")              \
   X(BtnCross, "Cross", "Croix")                                                                \
   X(BtnTriangle, "Triangle", "Triangle")
 

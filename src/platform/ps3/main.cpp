@@ -10,6 +10,7 @@
 #include "platform/ps3/osk.h"
 #include "platform/ps3/rsx_renderer.h"
 #include "utils/log.h"
+#include "utils/text.h"
 
 SYS_PROCESS_PARAM(1001, 0x100000);
 
@@ -96,10 +97,14 @@ int main() {
     while (g_running) {
       sysUtilCheckCallback();
       read_pad(&pad);
-      std::string title, text;
+      TextRequest request;
+      std::string text;
       bool accepted;
-      if (app.take_text_request(&title, &text) && !g_keyboard.open(title, text)) LOGE("no keyboard");
-      if (g_keyboard.take_result(&accepted, &text)) app.text_entered(accepted, text);
+      if (app.take_text_request(&request) && !g_keyboard.open(request)) LOGE("no keyboard");
+      if (g_keyboard.take_result(&accepted, &text)) {
+        app.text_entered(accepted, text);
+        wipe(&text);
+      }
       app.update(g_xmb_open || g_keyboard.is_open() ? PadState() : pad, platform::time_us());
       app.draw(&list);
       renderer.draw(list, App::kClearColor);

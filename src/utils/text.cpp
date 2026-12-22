@@ -58,6 +58,12 @@ std::string utf16_to_utf8(const std::vector<uint16_t>& s) {
   return out;
 }
 
+void wipe(std::string* secret) {
+  volatile char* p = secret->empty() ? nullptr : &(*secret)[0];
+  for (size_t i = 0; i < secret->size(); i++) p[i] = 0;
+  secret->clear();
+}
+
 uint32_t crc32(const void* data, size_t size, uint32_t crc) {
   const uint8_t* p = static_cast<const uint8_t*>(data);
   crc = ~crc;

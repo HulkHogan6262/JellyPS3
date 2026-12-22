@@ -22,6 +22,27 @@ as a PS3 program in RPCS3.
 
 "Private address" includes 100.64.0.0/10, used by NetBird and Tailscale.
 
+## Session
+
+- The token goes only in the `Authorization` header, never in a URL, and only to the server that
+  issued it. Entering another address signs out on the console.
+- The password is sent once, never stored or logged, and the application's own buffers are
+  overwritten after use. The system keyboard and curl may keep copies in memory that it cannot reach.
+- `config/session.cfg` holds the token **in plain text**: the console offers no protected storage to
+  homebrew. Anyone who can read the disk, by FTP for example, can use the account until the session
+  is revoked. Sign out, or remove the device in Jellyfin's dashboard, before lending the console.
+- Signing out always erases the token here. If the server cannot be reached it is not told, and the
+  device stays listed in the dashboard.
+- At start-up a refused token is erased; an unreachable server is not a reason to erase it.
+- The Quick Connect secret is part of a query string, as the API requires; queries are never logged.
+- Over `http://`, password and token cross the local network unencrypted.
+
+## Cipher order
+
+ChaCha20-Poly1305 is offered first. In RPCS3 it decrypts about 12 times faster than AES-GCM (92
+against 7 MB/s); the ratio on a real PPU is measured by the Account tab and still to be confirmed.
+All of mbedTLS's ciphers remain offered, and a server may impose its own order.
+
 ## Certificates
 
 `assets/certificates/cacert.pem` is Mozilla's list, as published by curl. It is installed as

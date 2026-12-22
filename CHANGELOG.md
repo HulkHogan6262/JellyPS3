@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+- Account tab: sign-in with Quick Connect or a user name and password, session restored at
+  start-up, sign-out. Tested with Jellyfin 12.4.
+- The password is never stored. The session token is, in `config/session.cfg`, for one server only.
+- Speed measurement: download from the server and decryption by the console.
+- ChaCha20-Poly1305 is now offered before AES, which is much slower without AES instructions.
+
+Still no library or playback.
+
 ## 0.2.0 (unreleased)
 
 - HTTPS with TLS 1.2 and 1.3 (curl 8.24, mbedTLS 4.1) and Mozilla's certificate authorities.

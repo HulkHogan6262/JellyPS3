@@ -7,6 +7,7 @@
 #include "core/storage.h"
 #include "test.h"
 #include "ui/i18n.h"
+#include "jellyfin/api.h"
 #include "network/url.h"
 #include "utils/endian.h"
 #include "utils/file.h"
@@ -199,4 +200,15 @@ TEST(utf16_round_trip) {
   CHECK(utf16_to_utf8(w) == s);
   std::vector<uint16_t> bad(1, 0xD83C);  // half a pair
   CHECK(utf16_to_utf8(bad) == "\xEF\xBF\xBD");
+}
+
+TEST(json_quote_escapes) {
+  CHECK(json_quote("a\"b\\c\n\x01\xC3\xA9") == "\"a\\\"b\\\\c\\u000a\\u0001\xC3\xA9\"");
+}
+
+TEST(wipe_empties) {
+  std::string s = "secret";
+  wipe(&s);
+  CHECK(s.empty());
+  wipe(&s);
 }

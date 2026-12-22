@@ -1,0 +1,307 @@
+#include "core/online.h"
+
+#include <cstdio>
+
+#include "config/config.h"
+#include "core/storage.h"
+#include "utils/file.h"
+#include "utils/log.h"
+#include "utils/text.h"
+
+namespace {
+const char kSessionFile[] = "config/session.cfg";
+const uint32_t kPollMs = 2000;
+const int kMaxPollErrors = 5;
+}  // namespace
+
+Online::Online() : client_(nullptr), cancel_(false), stopping_(false) {}
+Online::~Online() { stop(); }
+
+OnlineState Online::state() {
+  platform::Lock lock(mutex_);
+  return state_;
+}
+
+bool Online::start(const std::string& server, const std::string& device_id) {
+  device_id_ = device_id;
+  Config c;
+  if (!server.empty() && c.load(data_path(kSessionFile))) {
+    session_.server = c.get("server");
+    session_.token = c.get("token");
+    session_.user_id = c.get("user_id");
+    session_.user_name = c.get("user_name");
+    if (session_.server != server || !session_.valid()) session_ = Session();
+  }
+  state_.server = server;
+  state_.signed_in = session_.valid();
+  state_.user_name = session_.user_name;
+  // Certificate checks go deep into mbedTLS: more stack than for the disk.
+  if (!queue_.start("jellyps3-net", 256 * 1024) || !queue_.push(job_start, this)) return false;
+  if (session_.valid()) begin(kActRestore);
+  return true;
+}
+
+void Online::stop() {
+  stopping_ = true;
+  cancel_ = true;
+  queue_.push(job_stop, this);
+  queue_.stop();
+}
+
+void Online::job_start(void* self) {
+  Online* o = static_cast<Online*>(self);
+  if (!platform::net_start()) {
+    LOGE("cannot start the network");
+    return;
+  }
+  o->client_ = new HttpClient;
+  o->client_->init(std::string(platform::resource_dir()) + "cacert.pem", data_path("config/ca.pem"));
+  LOGI("network: %s, %d authorities", HttpClient::versions().c_str(), o->client_->ca_count());
+  platform::Lock lock(o->mutex_);
+  o->state_.ca_count = o->client_->ca_count();
+  o->state_.extra_ca = o->client_->has_extra_ca();
+}
+
+void Online::job_stop(void* self) {
+  Online* o = static_cast<Online*>(self);
+  if (!o->client_) return;
+  delete o->client_;
+  o->client_ = nullptr;
+  platform::net_stop();
+}
+
+bool Online::begin(Activity what) {
+  {
+    platform::Lock lock(mutex_);
+    if (state_.activity != kActNone || state_.server.empty() || stopping_) return false;
+    state_.activity = what;
+    if (what != kActCheck) state_.account = ApiResult();
+    state_.code.clear();
+  }
+  cancel_ = false;
+  if (stopping_) cancel_ = true;  // stop() may have run in between
+  if (queue_.push(job_run, this)) return true;
+  platform::Lock lock(mutex_);
+  state_.activity = kActNone;
+  return false;
+}
+
+void Online::cancel() { cancel_ = true; }
+bool Online::check() { return begin(kActCheck); }
+bool Online::quick_connect() { return begin(kActQuickConnect); }
+bool Online::sign_out() { return begin(kActSignOut); }
+bool Online::measure() { return begin(kActMeasure); }
+
+bool Online::sign_in(const std::string& user, std::string password) {
+  bool free;
+  {
+    platform::Lock lock(mutex_);
+    free = state_.activity == kActNone;
+    if (free) {
+      user_ = user;
+      password_ = password;
+    }
+  }
+  wipe(&password);
+  if (!free) return false;
+  if (begin(kActSignIn)) return true;
+  platform::Lock lock(mutex_);
+  wipe(&password_);
+  return false;
+}
+
+bool Online::set_server(const std::string& url) {
+  platform::Lock lock(mutex_);
+  if (state_.activity != kActNone) return false;
+  if (state_.server == url) return true;
+  const bool had_session = session_.valid();
+  wipe(&session_.token);
+  session_ = Session();
+  const int ca = state_.ca_count;
+  const bool extra = state_.extra_ca;
+  state_ = OnlineState();
+  state_.ca_count = ca;
+  state_.extra_ca = extra;
+  state_.server = url;
+  // Should this fail, the file is still ignored: it names another server.
+  if (had_session && !queue_.push(job_forget, this)) LOGW("the old session file was not deleted");
+  return true;
+}
+
+void Online::job_forget(void* self) { static_cast<Online*>(self)->forget_session(); }
+
+void Online::forget_session() {
+  const std::string path = data_path(kSessionFile);
+  remove((path + ".new").c_str());  // first, or it would be taken for an unfinished write
+  remove(path.c_str());
+}
+
+void Online::adopt(const Session& s) {
+  Config c;
+  c.set("server", s.server);
+  c.set("token", s.token);
+  c.set("user_id", s.user_id);
+  c.set("user_name", s.user_name);
+  if (!c.save(data_path(kSessionFile))) LOGE("cannot save the session");
+  LOGI("signed in");
+  platform::Lock lock(mutex_);
+  session_ = s;
+  state_.signed_in = state_.verified = true;
+  state_.user_name = s.user_name;
+}
+
+void Online::finish(const ApiResult& r) {
+  platform::Lock lock(mutex_);
+  if (state_.activity != kActCheck) state_.account = r;
+  state_.code.clear();
+  state_.activity = kActNone;
+}
+
+void Online::job_run(void* self) {
+  Online* o = static_cast<Online*>(self);
+  Activity what;
+  std::string server;
+  Session session;
+  {
+    platform::Lock lock(o->mutex_);
+    what = o->state_.activity;
+    server = o->state_.server;
+    session = o->session_;
+  }
+  if (!o->client_) {
+    ApiResult r;
+    r.error = kApiHttp;
+    r.http = kHttpConnect;
+    if (what == kActCheck) {
+      platform::Lock lock(o->mutex_);
+      o->state_.checked = true;
+      o->state_.check = r;
+    }
+    if (what == kActSignIn) {
+      platform::Lock lock(o->mutex_);
+      wipe(&o->password_);
+    }
+    o->finish(r);
+    return;
+  }
+  JellyfinApi api(o->client_, server, o->device_id_, &o->cancel_);
+  switch (what) {
+    case kActCheck: o->run_check(&api); break;
+    case kActRestore: o->run_restore(&api); break;
+    case kActSignIn: o->run_sign_in(&api); break;
+    case kActQuickConnect: o->run_quick_connect(&api); break;
+    case kActMeasure: o->run_measure(&api); break;
+    case kActSignOut: {
+      // The console forgets the token even when the server cannot be told.
+      if (!api.sign_out(session).ok()) LOGW("the server was not told about the sign-out");
+      o->forget_session();
+      {
+        platform::Lock lock(o->mutex_);
+        wipe(&o->session_.token);
+        o->session_ = Session();
+        o->state_.signed_in = o->state_.verified = o->state_.measured = false;
+        o->state_.user_name.clear();
+      }
+      o->finish(ApiResult());
+      break;
+    }
+    default: o->finish(ApiResult()); break;
+  }
+}
+
+void Online::run_check(JellyfinApi* api) {
+  ServerInfo info;
+  const ApiResult r = api->info(&info);
+  {
+    platform::Lock lock(mutex_);
+    state_.checked = true;
+    state_.check = r;
+    state_.info = info;
+  }
+  finish(r);
+}
+
+void Online::run_restore(JellyfinApi* api) {
+  Session s;
+  {
+    platform::Lock lock(mutex_);
+    s = session_;
+  }
+  const ApiResult r = api->check_session(&s);
+  if (r.error == kApiSession) {
+    LOGW("the session has ended");
+    forget_session();
+    platform::Lock lock(mutex_);
+    session_ = Session();
+    state_.signed_in = false;
+  } else if (r.ok()) {
+    LOGI("session restored");
+    platform::Lock lock(mutex_);
+    state_.verified = true;
+    session_.user_name = state_.user_name = s.user_name;
+  }  // any other error: the server may only be off, keep the session
+  finish(r);
+}
+
+void Online::run_sign_in(JellyfinApi* api) {
+  std::string user, password;
+  {
+    platform::Lock lock(mutex_);
+    user = user_;
+    password = password_;
+    wipe(&password_);
+  }
+  Session s;
+  const ApiResult r = api->sign_in(user, password, &s);
+  wipe(&password);
+  if (r.ok()) adopt(s);
+  finish(r);
+}
+
+void Online::run_quick_connect(JellyfinApi* api) {
+  QuickConnect q;
+  ApiResult r = api->quick_connect_start(&q);
+  if (r.ok()) {
+    platform::Lock lock(mutex_);
+    state_.code = q.code;
+  }
+  int errors = 0;
+  while (r.ok() && !q.authorized) {
+    for (uint32_t waited = 0; waited < kPollMs && !cancel_; waited += 50) platform::sleep_us(50000);
+    if (cancel_) {
+      r.error = kApiHttp;
+      r.http = kHttpCancelled;
+      break;
+    }
+    r = api->quick_connect_poll(&q);
+    // A short network failure must not lose the code the user is typing.
+    if (r.error == kApiHttp && r.http != kHttpCancelled && ++errors < kMaxPollErrors) r = ApiResult();
+    else if (r.ok()) errors = 0;
+  }
+  Session s;
+  if (r.ok()) r = api->quick_connect_finish(q, &s);
+  wipe(&q.secret);
+  if (r.ok()) adopt(s);
+  finish(r);
+}
+
+void Online::run_measure(JellyfinApi* api) {
+  Session s;
+  {
+    platform::Lock lock(mutex_);
+    s = session_;
+  }
+  CipherSpeed ciphers;
+  measure_ciphers(&ciphers);
+  LOGI("decryption: AES-128-GCM %.1f, AES-256-GCM %.1f, ChaCha20-Poly1305 %.1f MB/s",
+       double(ciphers.aes128_gcm), double(ciphers.aes256_gcm), double(ciphers.chacha20_poly1305));
+  float speed = 0;
+  const ApiResult r = api->measure_speed(s, 8 * 1024 * 1024, &speed);
+  {
+    platform::Lock lock(mutex_);
+    state_.measured = true;
+    state_.ciphers = ciphers;
+    state_.download = r.ok() ? speed : 0;
+  }
+  finish(r);
+}

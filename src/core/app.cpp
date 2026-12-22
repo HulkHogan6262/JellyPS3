@@ -16,16 +16,18 @@ const Color kText = rgb(0xF4F2FF), kMuted = rgb(0xA6A2C4), kPanel = rgb(0x1A1830
 const Color kViolet = rgb(0x9A5CF5), kBlue = rgb(0x3D8BFF);
 const Color kGood = rgb(0x5FE0A5), kBad = rgb(0xFF6B7D);
 
-const StringId kTabNames[App::kTabCount] = {kStrTabSystem, kStrTabNetwork, kStrTabStorage,
+const StringId kTabNames[App::kTabCount] = {kStrTabSystem, kStrTabNetwork, kStrTabAccount, kStrTabStorage,
                                                  kStrTabPad, kStrTabAbout};
 const StringId kHttpErrors[] = {kStrOk, kStrErrRequest, kStrErrInsecure, kStrErrDns, kStrErrConnect,
                                 kStrErrTimeout, kStrErrTls, kStrErrCertificate, kStrErrClock,
-                                kStrNetNotJellyfin, kStrErrProtocol, kStrErrProtocol};
+                                kStrNetNotJellyfin, kStrErrCancelled, kStrErrProtocol};
+const StringId kApiErrors[] = {kStrOk, kStrErrProtocol, kStrNetNotJellyfin, kStrErrRedirect,
+                               kStrErrCredentials, kStrErrSession, kStrErrNoQuickConnect,
+                               kStrErrCodeExpired, kStrErrServer};
 }  // namespace
 
 App::App()
-    : client_(nullptr), net_cancel_(false), net_state_(kNetIdle), ca_count_(0), extra_ca_(0),
-      bad_address_(false), want_text_(false), net_info_(), net_info_us_(0), storage_state_(kStorageIdle), tab_(kTabSystem), lang_(kEnglish), entropy_ok_(false),
+    : bad_address_(false), want_text_(false), net_info_(), net_info_us_(0), storage_state_(kStorageIdle), tab_(kTabSystem), lang_(kEnglish), entropy_ok_(false),
       started_(false), launches_(0), tab_x_(0), tab_w_(0), last_us_(0), fps_since_(0),
       last_flush_(0), frames_(0), fps_(0) {}
 
@@ -47,7 +49,8 @@ void App::start(const DisplayInfo& display) {
   config_.set_int("launches", launches_);
 
   // Written by set_server, but the file can be edited by hand.
-  if (!normalize_server_url(config_.get("server"), &server_)) server_.clear();
+  std::string server;
+  if (!normalize_server_url(config_.get("server"), &server)) server.clear();
 
   uint8_t a[16] = {0}, b[16] = {0};
   entropy_ok_ = platform::random_bytes(a, 16) && platform::random_bytes(b, 16) &&
@@ -55,9 +58,19 @@ void App::start(const DisplayInfo& display) {
   if (!entropy_ok_) LOGE("no secure random source: HTTPS will be refused");
 
   if (!io_.start("jellyps3-io")) LOGE("cannot start the disk thread");
-  // Certificate checks go deep into mbedTLS: more stack than for the disk.
-  if (!net_.start("jellyps3-net", 256 * 1024) || !net_.push(job_net_start, this))
-    LOGE("cannot start the network thread");
+  // Identifies this installation in the server's device list. Not a secret.
+  std::string device = config_.get("device_id");
+  if (device.size() != 32) {
+    device.clear();
+    uint8_t id[16] = {0};
+    const bool random = platform::random_bytes(id, sizeof id);
+    for (size_t i = 0; i < sizeof id; i++) device += format("%02x", unsigned(id[i]));
+    // Two consoles with the same identifier would sign each other out: never keep a bad one.
+    if (random) config_.set("device_id", device);
+    else LOGE("no random source: temporary device identifier");
+  }
+  if (!online_.start(server, device)) LOGE("cannot start the network thread");
+  net_ = online_.state();
   started_ = true;
   save();
   check_storage();
@@ -67,70 +80,52 @@ void App::stop() {
   if (!started_) return;
   started_ = false;
   LOGI("stopping");
-  net_cancel_ = true;
-  net_.push(job_net_stop, this);
-  net_.stop();
+  online_.stop();
   io_.stop();
   log_flush();
-}
-
-void App::job_net_start(void* self) {
-  App* app = static_cast<App*>(self);
-  if (!platform::net_start()) {
-    LOGE("cannot start the network");
-    return;
-  }
-  app->client_ = new HttpClient;
-  app->client_->init(std::string(platform::resource_dir()) + "cacert.pem", data_path("config/ca.pem"));
-  app->ca_count_ = app->client_->ca_count();
-  app->extra_ca_ = app->client_->has_extra_ca();
-  LOGI("network: %s, %d authorities", HttpClient::versions().c_str(), app->client_->ca_count());
-}
-void App::job_net_stop(void* self) {
-  App* app = static_cast<App*>(self);
-  if (!app->client_) return;
-  delete app->client_;
-  app->client_ = nullptr;
-  platform::net_stop();
-}
-void App::job_check(void* self) {
-  App* app = static_cast<App*>(self);
-  if (app->client_) {
-    check_server(app->client_, app->check_url_, &app->net_cancel_, &app->check_);
-  } else {
-    app->check_ = ServerCheck();
-    app->check_.error = kHttpConnect;
-  }
-  app->net_state_ = kNetDone;
-}
-
-void App::check_server_now() {
-  if (server_.empty() || net_state_ == kNetRunning) return;
-  check_url_ = server_;
-  bad_address_ = false;
-  net_state_ = kNetRunning;
-  if (!net_.push(job_check, this)) net_state_ = kNetIdle;
 }
 
 bool App::set_server(const std::string& typed) {
   std::string url;
   bad_address_ = !normalize_server_url(typed, &url);
-  if (bad_address_) return false;
-  server_ = url;
+  if (bad_address_ || !online_.set_server(url)) return false;
   config_.set("server", url);
   save();
   return true;
 }
 
-bool App::take_text_request(std::string* title, std::string* initial) {
+void App::ask(TextRequest::Kind kind, StringId title, const std::string& initial) {
+  if (!display_.text_input) return;
+  text_.kind = kind;
+  text_.title = t(title);
+  text_.initial = initial;
+  want_text_ = true;
+}
+
+bool App::take_text_request(TextRequest* out) {
   if (!want_text_) return false;
   want_text_ = false;
-  *title = t(kStrNetKeyboardTitle);
-  *initial = server_.empty() ? "https://" : server_;
+  *out = text_;
   return true;
 }
+
 void App::text_entered(bool accepted, const std::string& text) {
-  if (accepted && set_server(text)) check_server_now();
+  if (!accepted) return;
+  if (text_.kind == TextRequest::kUrl) {
+    if (set_server(text)) online_.check();
+  } else if (text_.kind == TextRequest::kName) {
+    if (text.empty()) return;
+    user_typed_ = text;
+    ask(TextRequest::kPassword, kStrAccPasswordTitle, "");
+  } else {
+    online_.sign_in(user_typed_, text);  // an empty password is allowed by Jellyfin
+  }
+}
+
+std::string App::error_text(const ApiResult& r) const {
+  std::string s = t(r.error == kApiHttp ? kHttpErrors[r.http] : kApiErrors[r.error]);
+  if (r.error == kApiServer) s += format("  (HTTP %d)", r.status);
+  return s;
 }
 
 void App::job_storage(void* self) {
@@ -184,10 +179,25 @@ void App::update(const PadState& pad, uint64_t now) {
   }
   if ((hit & kCross) && tab_ == kTabStorage) check_storage();
 
-  if (tab_ == kTabNetwork) {
-    if (hit & kCross) check_server_now();
-    // Not while a check runs: its result would be shown for the new address.
-    if ((hit & kSquare) && display_.text_input && net_state_ != kNetRunning) want_text_ = true;
+  net_ = online_.state();
+  const bool idle = net_.activity == kActNone;
+  if (tab_ == kTabNetwork && idle) {
+    if (hit & kCross) {
+      bad_address_ = false;
+      online_.check();
+    }
+    if (hit & kSquare) ask(TextRequest::kUrl, kStrNetKeyboardTitle, net_.server.empty() ? "https://" : net_.server);
+  }
+  if (tab_ == kTabAccount) {
+    if (!idle) {
+      if (hit & kCircle) online_.cancel();
+    } else if (net_.signed_in) {
+      if (hit & kCross) online_.measure();
+      if (hit & kSelect) online_.sign_out();
+    } else if (!net_.server.empty()) {
+      if (hit & kCross) online_.quick_connect();
+      if (hit & kSquare) ask(TextRequest::kName, kStrAccNameTitle, user_typed_);
+    }
   }
   if (!net_info_us_ || now - net_info_us_ > 1000000) {
     net_info_us_ = now;
@@ -255,13 +265,19 @@ void App::draw_chrome(DrawList* l) {
 
   const float fy = kLayoutH - kMarginY - 30;
   float fx = kMarginX;
+  const bool account = tab_ == kTabAccount && net_.activity == kActNone && !net_.server.empty();
   struct { const char* key; StringId what; bool shown; } hints[] = {
       {"L1 / R1", kStrHintTabs, true},
       {t(kStrBtnTriangle), kStrHintLanguage, tab_ != kTabPad},
       {t(kStrBtnCross), kStrHintRetest, tab_ == kTabStorage},
-      {t(kStrBtnCross), kStrHintCheck, tab_ == kTabNetwork && !server_.empty()},
-      {t(kStrBtnSquare), kStrHintServer, tab_ == kTabNetwork && display_.text_input}};
-  for (int i = 0; i < 5; i++) {
+      {t(kStrBtnCross), kStrHintCheck, tab_ == kTabNetwork && !net_.server.empty()},
+      {t(kStrBtnSquare), kStrHintServer, tab_ == kTabNetwork && display_.text_input},
+      {t(kStrBtnCross), kStrHintQuick, account && !net_.signed_in},
+      {t(kStrBtnSquare), kStrHintPassword, account && !net_.signed_in && display_.text_input},
+      {t(kStrBtnCross), kStrHintMeasure, account && net_.signed_in},
+      {"SELECT", kStrHintSignOut, account && net_.signed_in},
+      {t(kStrBtnCircle), kStrHintCancel, tab_ == kTabAccount && net_.activity != kActNone}};
+  for (size_t i = 0; i < sizeof hints / sizeof *hints; i++) {
     if (!hints[i].shown) continue;
     const float kw = l->text_width(kFontSmall, hints[i].key) + 24;
     l->round_rect(fx, fy, kw, 32, 8, rgb(0x2C2850));
@@ -298,29 +314,67 @@ void App::draw_network(DrawList* l) {
   std::string s = t(net_info_.connected ? kStrNetConnected : kStrNetDisconnected);
   if (net_info_.address[0]) s += std::string("  \xE2\x80\xA2  ") + net_info_.address;
   y = row(l, y, kStrNetConnection, s, net_info_.connected ? kGood : kBad);
-  s = format("%d", int(ca_count_));
-  if (extra_ca_) s += std::string("  ") + t(kStrNetExtraCa);
-  y = row(l, y, kStrNetAuthorities, s, ca_count_ ? kText : kBad);
-  y = row(l, y, kStrNetServer, server_.empty() ? t(kStrNetNoServer) : server_, server_.empty() ? kMuted : kText);
+  s = format("%d", net_.ca_count);
+  if (net_.extra_ca) s += std::string("  ") + t(kStrNetExtraCa);
+  y = row(l, y, kStrNetAuthorities, s, net_.ca_count ? kText : kBad);
+  y = row(l, y, kStrNetServer, net_.server.empty() ? t(kStrNetNoServer) : net_.server, net_.server.empty() ? kMuted : kText);
   if (bad_address_) {
     row(l, y, kStrNetResult, t(kStrNetBadAddress), kBad);
     return;
   }
-  if (net_state_ == kNetIdle) return;
-  if (net_state_ == kNetRunning) {
+  if (net_.activity == kActCheck) {
     row(l, y, kStrNetResult, t(kStrChecking), kMuted);
     return;
   }
-  if (check_.error != kHttpOk) {
-    row(l, y, kStrNetResult, t(kHttpErrors[check_.error]), kBad);
+  if (!net_.checked) return;
+  if (!net_.check.ok()) {
+    row(l, y, kStrNetResult, error_text(net_.check), kBad);
     return;
   }
-  s = t(check_.is_jellyfin ? kStrNetJellyfin : kStrNetNotJellyfin);
-  if (!check_.is_jellyfin) s += format("  (HTTP %d)", check_.status);
-  y = row(l, y, kStrNetResult, s, check_.is_jellyfin ? kGood : kBad);
-  y = row(l, y, kStrNetEncryption, check_.tls_version.empty() ? t(kStrNetNoEncryption) : check_.tls_version,
-          check_.tls_version.empty() ? kBad : kGood);
-  row(l, y, kStrNetTime, format("%u ms", unsigned(check_.total_ms)), kText);
+  const std::string dot = "  \xE2\x80\xA2  ";
+  y = row(l, y, kStrNetResult, net_.info.name + dot + "Jellyfin " + net_.info.version, kGood);
+  const std::string& tls = net_.info.tls_version;
+  y = row(l, y, kStrNetEncryption, tls.empty() ? t(kStrNetNoEncryption) : tls, tls.empty() ? kBad : kGood);
+  row(l, y, kStrNetTime, format("%u ms", unsigned(net_.info.total_ms)), kText);
+}
+
+void App::draw_account(DrawList* l) {
+  const bool fr = lang_ == kFrench;
+  float y = 212;
+  y = row(l, y, kStrNetServer, net_.server.empty() ? t(kStrNetNoServer) : net_.server, net_.server.empty() ? kMuted : kText);
+  if (net_.server.empty()) {
+    l->text(kFontBody, kMarginX, y + 12, t(kStrAccNeedServer), kMuted);
+    return;
+  }
+  if (net_.activity == kActQuickConnect && !net_.code.empty()) {
+    std::string code = net_.code;
+    if (code.size() == 6) code.insert(3, " ");
+    l->text(kFontHero, kLayoutW / 2, y + 40, code, kText, kAlignCenter);
+    l->text(kFontBody, kLayoutW / 2, y + 140, t(kStrAccQuick1), kMuted, kAlignCenter);
+    l->text(kFontBody, kLayoutW / 2, y + 180, t(kStrAccQuick2), kMuted, kAlignCenter);
+    return;
+  }
+  if (net_.signed_in) {
+    std::string who = net_.user_name;
+    if (!net_.verified && net_.activity != kActRestore) who += std::string("  \xE2\x80\xA2  ") + t(kStrAccUnverified);
+    y = row(l, y, kStrAccUser, who, net_.verified ? kGood : kText);
+  } else {
+    y = row(l, y, kStrAccUser, t(kStrAccSignedOut), kMuted);
+  }
+  if (net_.activity != kActNone) {
+    row(l, y, kStrAccState, t(net_.activity == kActMeasure ? kStrAccMeasuring : kStrAccConnecting), kMuted);
+    return;
+  }
+  // Cancelling is not an error to report.
+  if (!net_.account.ok() && !(net_.account.error == kApiHttp && net_.account.http == kHttpCancelled))
+    y = row(l, y, kStrAccState, error_text(net_.account), kBad);
+  if (!net_.measured || !net_.signed_in) return;
+  const auto rate = [&](float mb) { return format_bytes(uint64_t(mb * 1048576), fr) + "/s"; };
+  if (net_.download > 0)
+    y = row(l, y, kStrAccDownload, rate(net_.download) + format("  (%.0f Mbit/s)", double(net_.download * 8.388608f)), kText);
+  y = row(l, y, kStrAccAes128, rate(net_.ciphers.aes128_gcm), kText);
+  y = row(l, y, kStrAccAes256, rate(net_.ciphers.aes256_gcm), kText);
+  row(l, y, kStrAccChacha, rate(net_.ciphers.chacha20_poly1305), kText);
 }
 
 void App::draw_storage(DrawList* l) {
@@ -399,8 +453,8 @@ void App::draw_about(DrawList* l) {
   l->disc(kMarginX + 14, 324, 7, kGood);
   l->text(kFontBody, kMarginX + 36, 307, t(kStrAboutNow2), kText);
   l->text(kFontTitle, kMarginX, 372, t(kStrAboutNext), kText);
-  const StringId next[] = {kStrAboutNext2, kStrAboutNext3, kStrAboutNext4};
-  for (int i = 0; i < 3; i++) {
+  const StringId next[] = {kStrAboutNext3, kStrAboutNext4};
+  for (int i = 0; i < 2; i++) {
     const float y = 423 + i * 42;
     l->disc(kMarginX + 14, y + 17, 7, rgb(0x565080));
     l->text(kFontBody, kMarginX + 36, y, t(next[i]), kMuted);
@@ -414,6 +468,7 @@ void App::draw(DrawList* l) {
   switch (tab_) {
     case kTabSystem: draw_system(l); break;
     case kTabNetwork: draw_network(l); break;
+    case kTabAccount: draw_account(l); break;
     case kTabStorage: draw_storage(l); break;
     case kTabPad: draw_pad(l); break;
     default: draw_about(l); break;

@@ -6,9 +6,9 @@
 
 #include "config/config.h"
 #include "core/job_queue.h"
+#include "core/online.h"
 #include "core/storage.h"
 #include "input/input.h"
-#include "network/server_check.h"
 #include "renderer/draw_list.h"
 #include "ui/i18n.h"
 
@@ -18,9 +18,15 @@ struct DisplayInfo {
   uint32_t video_memory_total = 0, video_memory_used = 0;  // 0 when unknown
 };
 
+// Text the user must type, on the console's keyboard.
+struct TextRequest {
+  enum Kind { kUrl, kName, kPassword } kind = kUrl;
+  std::string title, initial;
+};
+
 class App {
  public:
-  enum Tab { kTabSystem, kTabNetwork, kTabStorage, kTabPad, kTabAbout, kTabCount };
+  enum Tab { kTabSystem, kTabNetwork, kTabAccount, kTabStorage, kTabPad, kTabAbout, kTabCount };
   static const uint32_t kClearColor = 0x0B0A14;
 
   App();
@@ -31,15 +37,12 @@ class App {
   void stop();  // saves and waits for the disk jobs
 
   // The platform polls this, shows its keyboard, and answers with text_entered().
-  bool take_text_request(std::string* title, std::string* initial);
+  bool take_text_request(TextRequest* out);
   void text_entered(bool accepted, const std::string& text);
 
   // For tests and screenshots.
   bool set_server(const std::string& typed);
-  void check_server_now();
-  bool net_done() const { return net_state_ == kNetDone; }
-  const ServerCheck& server_check() const { return check_; }
-  const std::string& server() const { return server_; }
+  Online& online() { return online_; }
   void show(Tab tab) { tab_ = tab; }
   void set_language(Language lang);
   Tab tab() const { return tab_; }
@@ -50,10 +53,6 @@ class App {
 
  private:
   enum { kStorageIdle, kStorageRunning, kStorageDone };
-  enum { kNetIdle, kNetRunning, kNetDone };
-  static void job_net_start(void* self);
-  static void job_net_stop(void* self);
-  static void job_check(void* self);
   static void job_storage(void* self);
   static void job_save(void* self);
   static void job_flush(void*);
@@ -66,21 +65,19 @@ class App {
   void draw_chrome(DrawList* l);
   void draw_system(DrawList* l);
   void draw_network(DrawList* l);
+  void draw_account(DrawList* l);
+  void ask(TextRequest::Kind kind, StringId title, const std::string& initial);
+  std::string error_text(const ApiResult& r) const;
   void draw_storage(DrawList* l);
   void draw_pad(DrawList* l);
   void draw_about(DrawList* l);
 
   JobQueue io_;
-  // Network thread only, except the atomics. check_ and check_url_ belong to the job
-  // while kNetRunning.
-  JobQueue net_;
-  HttpClient* client_;
-  std::atomic<bool> net_cancel_;
-  std::atomic<int> net_state_, ca_count_, extra_ca_;
-  std::string check_url_;
-  ServerCheck check_;
-  std::string server_;  // main thread
+  Online online_;
+  OnlineState net_;  // this frame's snapshot
   bool bad_address_, want_text_;
+  TextRequest text_;         // what is being asked
+  std::string user_typed_;
   platform::NetworkInfo net_info_;
   uint64_t net_info_us_;
 

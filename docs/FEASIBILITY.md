@@ -3,16 +3,19 @@
 State of knowledge on 2026-12-22. Each statement says how it is known:
 **[run]** executed as a PS3 program in RPCS3 0.0.44 with firmware 4.93,
 **[built]** compiled and linked with ppu-gcc, **[source]** read in the source
-code, **[open]** still to be proven. Nothing here has run on a physical console yet.
+code, **[open]** still to be proven, **[console]** confirmed on a physical PS3.
+
+Console results so far come from one machine with HEN, on a wired network (2026-12-22).
+CFW, Wi-Fi and other models are not tested.
 
 ## Verdict
 
 | Area | Verdict | Basis |
 |---|---|---|
-| Native UI on the RSX | Feasible, 60 FPS | [run] |
-| Persistent storage in the title's directory | Feasible | [run] |
-| Secure random source | Available: `sysGetRandomNumber` | [run] |
-| TLS 1.2 and 1.3, HTTP | Works, with real servers too; speed on a console unknown | [run] / [open] |
+| Native UI on the RSX | Feasible, 60 FPS | [console] |
+| Persistent storage in the title's directory | Feasible | [console] |
+| Secure random source | Available: `sysGetRandomNumber` | [console] |
+| TLS 1.2 and 1.3, HTTP | Works; bulk decryption speed to be measured | [console] / [open] |
 | Hardware H.264 and MPEG-2 decoding | Exposed by PSL1GHT, used by Movian | [source] |
 | AAC, AC3, MP3, FLAC decoding | Software (FFmpeg); PSL1GHT has no `adec` header | [source] |
 | HEVC, VP9, AV1, HDR | Not on this hardware: server transcoding | [source] |
@@ -44,8 +47,11 @@ work, without an advantage here; the firmware's own `libssl` is what we must avo
 - Handshakes in TLS 1.2 and 1.3 with local servers and public ones, including a Jellyfin
   server; expired, untrusted, misnamed and weak certificates are refused, as is TLS 1.0. [run]
 
-**Open:** handshake time and AES throughput on a real PPU (RPCS3 timings mean nothing).
-The Network tab shows the response time, the log the handshake time.
+- On the console, TLS 1.3 to a server behind Cloudflare: about 250 ms for the first request
+  (name, TCP, handshake), 40 ms for the next ones on the same connection. [console]
+
+**Open:** decryption throughput on a real PPU, which decides whether video can be streamed over
+HTTPS. The Account tab measures it (RPCS3 timings mean nothing).
 
 **HTTP:** libcurl 8.24 builds unmodified with a hand-written `curl_config.h`. PSL1GHT needs two
 adaptations, both in that file: non-blocking sockets through `SO_NBIO`, and `poll` instead of
@@ -83,9 +89,11 @@ are verified.
 - `rename` may refuse to overwrite on LV2: `write_file_atomic` handles both cases and
   recovers after a cut at any step. [run]
 - RPCS3 does not reproduce the speed of a console disk. The Storage tab measures it. [open]
-- Whether installing a newer PKG keeps `USRDIR/config` and `USRDIR/cache` [open]
+- Installing a newer PKG keeps `USRDIR/config`. [console]
 
 ## To check on a physical console, in order
+
+Done on the HEN console: 1 to 9. Repeat on CFW and with each release.
 
 1. The PKG installs and starts from the XMB (CFW, then HEN).
 2. Picture at 720p, 1080p and 576p; text sharp, nothing outside the visible area.
@@ -97,3 +105,10 @@ are verified.
 8. Network tab: Square opens the console's keyboard; type your server's address; the answer,
    the TLS version and the response time appear. Try it over Wi-Fi and over cable.
 9. Cancel the keyboard, then open it again.
+
+Version 0.3.0, not done yet:
+
+10. Account tab: Cross shows a Quick Connect code; enter it on another device; your name appears.
+11. SELECT signs out; Square signs in with name and password; the password is hidden while typed.
+12. Quit and start again: still signed in.
+13. Cross measures the speeds: note the four values.

@@ -5,10 +5,12 @@
 
 #include <string>
 
+#include "core/app.h"
+
 class SystemKeyboard {
  public:
   SystemKeyboard();
-  bool open(const std::string& title, const std::string& initial);
+  bool open(const TextRequest& request);
   bool is_open() const { return state_ != kClosed; }
   void on_event(u64 status);  // from the sysutil callback
   // True once after the keyboard closed; *accepted is false if it was cancelled.

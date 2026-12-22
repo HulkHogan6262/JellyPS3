@@ -11,6 +11,9 @@ uint32_t utf8_next(const char** s);
 std::vector<uint16_t> utf8_to_utf16(const std::string& s);
 std::string utf16_to_utf8(const std::vector<uint16_t>& s);
 
+// Overwrites a password or token before releasing it.
+void wipe(std::string* secret);
+
 uint32_t crc32(const void* data, size_t size, uint32_t crc = 0);
 
 std::string format(const char* fmt, ...) __attribute__((format(printf, 1, 2)));

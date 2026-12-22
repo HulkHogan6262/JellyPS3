@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
   if (server) app.text_entered(true, server);
 
   if (shot) {
-    for (int i = 0; server && i < 2000 && !app.net_done(); i++) platform::sleep_us(10000);
+    for (int i = 0; server && i < 2000 && (app.online().state().activity != kActNone); i++) platform::sleep_us(10000);
     for (int i = 0; i < 500 && !app.storage_done(); i++) platform::sleep_us(10000);
     if (lang) app.set_language(!strcmp(lang, "fr") ? kFrench : kEnglish);
     app.show(App::Tab(tab));

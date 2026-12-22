@@ -8,6 +8,7 @@
 | newlib, libgcc, libstdc++ | from ps3toolchain | BSD-style; GPL-3.0 with GCC Runtime Library Exception | C and C++ runtime |
 | [mbedTLS](https://github.com/Mbed-TLS/mbedtls) | 4.1.2 | Apache-2.0 or GPL-2.0-or-later | TLS and cryptography |
 | [curl](https://curl.se) | 8.24.0 | curl licence (MIT-like), below | HTTP |
+| [cJSON](https://github.com/DaveGamble/cJSON) | 1.7.19 | MIT (`third_party/cjson/LICENSE`) | JSON parsing |
 | [Mozilla certificate list](https://curl.se/docs/caextract.html) | 2026-12-03 | MPL-2.0 | `cacert.pem` |
 
 ## curl

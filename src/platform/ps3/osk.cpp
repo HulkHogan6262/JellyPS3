@@ -20,10 +20,10 @@ static void copy_utf16(const std::string& s, u16* out, size_t capacity) {
   out[w.size()] = 0;
 }
 
-bool SystemKeyboard::open(const std::string& title, const std::string& initial) {
+bool SystemKeyboard::open(const TextRequest& request) {
   if (state_ != kClosed) return false;
-  copy_utf16(title, title_, kMaxText);
-  copy_utf16(initial, initial_, kMaxText);
+  copy_utf16(request.title, title_, kMaxText);
+  copy_utf16(request.initial, initial_, kMaxText);
   memset(result_, 0, sizeof result_);
   // Taken from our 209 MB, only while the keyboard is open.
   s32 e = sysMemContainerCreate(&container_, 4 * 1024 * 1024);
@@ -38,9 +38,22 @@ bool SystemKeyboard::open(const std::string& title, const std::string& initial) 
   field.maxLength = kMaxText;
   oskParam param;
   memset(&param, 0, sizeof param);
-  param.allowedPanels = OSK_PANEL_TYPE_URL | OSK_PANEL_TYPE_ALPHABET | OSK_PANEL_TYPE_NUMERAL;
-  param.firstViewPanel = OSK_PANEL_TYPE_URL;
-  param.prohibitFlags = OSK_PROHIBIT_RETURN | OSK_PROHIBIT_SPACE;
+  param.prohibitFlags = OSK_PROHIBIT_RETURN;
+  switch (request.kind) {
+    case TextRequest::kUrl:
+      param.allowedPanels = OSK_PANEL_TYPE_URL | OSK_PANEL_TYPE_ALPHABET | OSK_PANEL_TYPE_NUMERAL;
+      param.firstViewPanel = OSK_PANEL_TYPE_URL;
+      param.prohibitFlags |= OSK_PROHIBIT_SPACE;
+      break;
+    case TextRequest::kName:
+      param.allowedPanels = OSK_PANEL_TYPE_DEFAULT;
+      param.firstViewPanel = OSK_PANEL_TYPE_DEFAULT;
+      break;
+    case TextRequest::kPassword:  // hides what is typed
+      param.allowedPanels = OSK_PANEL_TYPE_PASSWORD;
+      param.firstViewPanel = OSK_PANEL_TYPE_PASSWORD;
+      break;
+  }
   oskSetInitialInputDevice(OSK_DEVICE_PAD);
   oskSetKeyLayoutOption(OSK_FULLKEY_PANEL);
   oskSetLayoutMode(OSK_LAYOUTMODE_HORIZONTAL_ALIGN_CENTER | OSK_LAYOUTMODE_VERTICAL_ALIGN_CENTER);
@@ -76,7 +89,13 @@ bool SystemKeyboard::take_result(bool* accepted, std::string* text) {
   result_[kMaxText] = 0;
   size_t n = 0;
   while (result_[n]) n++;
-  *text = utf16_to_utf8(std::vector<uint16_t>(result_, result_ + n));
+  std::vector<uint16_t> units(result_, result_ + n);
+  *text = utf16_to_utf8(units);
+  // It may be a password.
+  volatile u16* used = result_;
+  for (size_t i = 0; i < n; i++) used[i] = 0;
+  volatile uint16_t* copy = units.data();
+  for (size_t i = 0; i < n; i++) copy[i] = 0;
   return true;
 }
 

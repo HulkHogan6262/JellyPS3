@@ -141,20 +141,22 @@ TEST(app_server_address) {
     d.text_input = true;
     app.start(d);
     app.show(App::kTabNetwork);
-    std::string title, text;
-    CHECK(!app.take_text_request(&title, &text));
+    TextRequest q;
+    CHECK(!app.take_text_request(&q));
     app.update(pad(kSquare), 1000);
-    CHECK(app.take_text_request(&title, &text) && !title.empty());
-    CHECK(!app.take_text_request(&title, &text));
+    CHECK(app.take_text_request(&q) && q.kind == TextRequest::kUrl && !q.title.empty());
+    CHECK(!app.take_text_request(&q));
     CHECK(!app.set_server("not an address"));
     CHECK(app.set_server("127.0.0.1:1/jelly/"));
     app.text_entered(false, "https://other");  // cancelled
-    CHECK(app.server() == "https://127.0.0.1:1/jelly");
-    app.check_server_now();
-    for (int i = 0; i < 500 && !app.net_done(); i++) platform::sleep_us(10000);
-    CHECK(app.net_done() && app.server_check().error == kHttpConnect);
+    CHECK(app.online().state().server == "https://127.0.0.1:1/jelly");
+    CHECK(app.online().check());
+    CHECK(!app.online().set_server("https://busy"));
+    for (int i = 0; i < 500 && app.online().state().activity != kActNone; i++) platform::sleep_us(10000);
+    const OnlineState s = app.online().state();
+    CHECK(s.checked && s.check.error == kApiHttp && s.check.http == kHttpConnect);
   }
   App app;
   app.start(DisplayInfo());
-  CHECK(app.server() == "https://127.0.0.1:1/jelly");
+  CHECK(app.online().state().server == "https://127.0.0.1:1/jelly");
 }

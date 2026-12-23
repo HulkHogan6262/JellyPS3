@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.9.8 (unreleased)
+## 0.9.8 (2026-12-23), first alpha
+
+The first version to be published. It was used on one PS3 with HEN, on a wired network: custom firmwares, Wi-Fi and
+picture subtitles were never tried on a console. How to install it, the buttons and the known limits are in
+`docs/INSTALL.md`.
+
 
 - Security: a hostile server could stop the program with an oversized list or sound packet, or freeze it with a
   very long name or a crafted picture; with the home page, again at each start. All are now bounded.

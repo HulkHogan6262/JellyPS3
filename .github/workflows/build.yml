@@ -40,6 +40,6 @@ jobs:
       - name: The tag must match the version in the Makefile
         run: test -f "JellyPS3-$GITHUB_REF_NAME.pkg"
       - run: sha256sum -c ./*.sha256
-      - run: gh release create "$GITHUB_REF_NAME" ./*.pkg ./*.sha256 --draft --title "JellyPS3 $GITHUB_REF_NAME" --notes-file CHANGELOG.md
+      - run: gh release create "$GITHUB_REF_NAME" ./*.pkg ./*.sha256 --draft --prerelease --title "JellyPS3 $GITHUB_REF_NAME" --notes-file CHANGELOG.md
         env:
           GH_TOKEN: ${{ github.token }}

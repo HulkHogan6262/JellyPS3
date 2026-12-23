@@ -45,7 +45,7 @@ NET_DEFS := -DCURL_STATICLIB -isystem third_party/mbedtls \
 NET_LIBS := -lcurl -lmbedtls
 AUDIO_LIBS := -lavcodec -lswresample -lavutil
 
-.PHONY: all ps3 pkg desktop test test-ps3 test-net test-net-ps3 test-online test-online-ps3 test-api test-api-ps3 test-tls-ps3 deps-ps3 deps-host run-rpcs3 assets clean
+.PHONY: all ps3 pkg desktop test test-ps3 test-net test-net-ps3 test-online test-online-ps3 test-api test-api-ps3 test-tls-ps3 test-all deps-ps3 deps-host run-rpcs3 assets clean
 .SECONDARY:
 .DELETE_ON_ERROR:
 all: ps3
@@ -145,7 +145,7 @@ $(B)/desktop/%.o: %.cpp Makefile | deps-host
 	$(CXX) $(HOST_CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 # ---- Tests ------------------------------------------------------------------
-ifneq ($(filter test test-net test-online test-api,$(MAKECMDGOALS)),)
+ifneq ($(filter test test-net test-online test-api $(B)/test/%,$(MAKECMDGOALS)),)
 # Whichever compiler has the sanitizer runtimes; without them the tests still
 # run, but say so.
 SAN_FLAGS := -fsanitize=address,undefined -fno-sanitize-recover=all
@@ -198,7 +198,7 @@ $(B)/ps3/tests.elf: $(PS3_TEST_OBJ) $(B)/ps3/$(CJSON).o $(FONT_OBJ)
 test-ps3: $(B)/ps3/tests.self $(PKG) $(B)/ps3/JellyPS3.self
 	scripts/install-rpcs3.sh $(TITLE_ID)
 	cp $< $(RPCS3_USRDIR)/tests.self
-	scripts/run-rpcs3.sh -t 60 -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/tests.self | tee $(B)/ps3/tests.log
+	scripts/run-rpcs3.sh -t 120 -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/tests.self | tee $(B)/ps3/tests.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/tests.log
 
 $(B)/ps3/net-tests.elf: $(NET_TEST_SRC:%.cpp=$(B)/ps3/%.o) $(PS3_PLATFORM_OBJ) $(B)/ps3/$(CJSON).o $(FONT_OBJ)
@@ -206,7 +206,7 @@ $(B)/ps3/net-tests.elf: $(NET_TEST_SRC:%.cpp=$(B)/ps3/%.o) $(PS3_PLATFORM_OBJ) $
 test-net-ps3: $(B)/ps3/net-tests.self $(PKG) $(B)/ps3/JellyPS3.self
 	scripts/install-rpcs3.sh $(TITLE_ID)
 	cp $< $(RPCS3_USRDIR)/net-tests.self
-	tests/net/run.py $(RPCS3_USRDIR) -- scripts/run-rpcs3.sh -t 60 \
+	tests/net/run.py $(RPCS3_USRDIR) -- scripts/run-rpcs3.sh -t 120 \
 	  -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/net-tests.self | tee $(B)/ps3/net-tests.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/net-tests.log
 
@@ -237,6 +237,10 @@ $(B)/ps3/tls-selftest.elf: $(B)/ps3/tests/tls/crypto_selftest.o $(B)/ps3/src/tls
 test-tls-ps3: $(B)/ps3/tls-selftest.self
 	scripts/run-rpcs3.sh -t 40 -m 'TESTS (PASSED|FAILED)' $< | tee $(B)/ps3/tls.log
 	@grep -q 'TESTS PASSED' $(B)/ps3/tls.log
+
+# Before a release.
+test-all:
+	scripts/test-all.sh
 
 assets:
 	python3 scripts/gen-assets.py

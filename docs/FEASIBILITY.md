@@ -250,3 +250,6 @@ about the speed of a console's decoder:
     waits and the start.
 58. The same with the limit at 30 and a film above 20, if there is one.
 59. The time to start of a converted film, in the Video tab.
+
+Version 0.9.8 (limits on what a server sends, sound decoded frame by frame): reported as good on the HEN console, without
+details by item. Picture subtitles were not mentioned, so 41 stays open.

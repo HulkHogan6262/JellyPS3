@@ -36,21 +36,23 @@ void AudioDecoder::close() {
   format_ = -1;
 }
 
-void AudioDecoder::decode(const uint8_t* data, size_t size, std::vector<float>* out) {
+void AudioDecoder::send(const uint8_t* data, size_t size) {
   // FFmpeg reads past the end and wants zeros there. It splits the frames of a packet itself.
   if (!context_ || !size || av_new_packet(packet_, int(size)) < 0) return;
   memcpy(packet_->data, data, size);
-  int e = avcodec_send_packet(context_, packet_);
+  const int e = avcodec_send_packet(context_, packet_);
   av_packet_unref(packet_);
   if (e < 0) errors_++;
-  for (;;) {
-    e = avcodec_receive_frame(context_, frame_);
-    if (e == AVERROR(EAGAIN) || e == AVERROR_EOF) break;
-    if (e < 0 || !convert(out)) {
-      errors_++;
-      break;
-    }
-  }
+}
+
+bool AudioDecoder::receive(std::vector<float>* out) {
+  out->clear();
+  if (!context_) return false;
+  const int e = avcodec_receive_frame(context_, frame_);
+  if (e == AVERROR(EAGAIN) || e == AVERROR_EOF) return false;
+  if (e >= 0 && convert(out)) return true;
+  errors_++;
+  return false;
 }
 
 bool AudioDecoder::convert(std::vector<float>* out) {

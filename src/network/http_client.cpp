@@ -7,12 +7,14 @@
 
 #include <cstring>
 #include <ctime>
+#include <utility>
 
 #include "core/version.h"
 #include "network/url.h"
 #include "platform/platform.h"
 #include "utils/file.h"
 #include "utils/log.h"
+#include "utils/text.h"
 
 namespace {
 // 2026-12-03, the date of the certificate bundle: an earlier clock is wrong.
@@ -133,6 +135,7 @@ struct HttpClient::Tls {
 };
 
 struct HttpClient::Exchange {
+  ~Exchange() { wipe(&request.body); }  // it may hold a password
   HttpRequest request;
   HttpResponse response;
   Transfer transfer;
@@ -202,7 +205,7 @@ void HttpClient::perform(const HttpRequest& request, HttpResponse* response) {
   Exchange e;
   e.request = request;
   if (prepare(&e)) conclude(&e, curl_easy_perform(curl_));
-  *response = e.response;
+  *response = std::move(e.response);
 }
 
 void HttpClient::start(const HttpRequest& request) {
@@ -226,7 +229,7 @@ bool HttpClient::poll(HttpResponse* response) {
     curl_multi_remove_handle(multi_, curl_);
     conclude(background_, result);
   }
-  *response = background_->response;
+  *response = std::move(background_->response);
   delete background_;
   background_ = nullptr;
   return true;

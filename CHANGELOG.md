@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.8 (unreleased)
+
+- Security: a hostile server could stop the program with an oversized list or sound packet, or freeze it with a
+  very long name or a crafted picture; with the home page, again at each start. All are now bounded.
+- Security: the password could stay in freed memory after signing in.
+- A server found on the local network cannot hide that it is not encrypted behind a long address, and the sign-in
+  screen shows the address before the name.
+- The package contains the licences of all its components. New installation guide, `docs/INSTALL.md`.
+
 ## 0.9.7 (unreleased)
 
 - H.264 films up to 20 Mbit/s are played without conversion, instead of 10. Triangle during a film sets the

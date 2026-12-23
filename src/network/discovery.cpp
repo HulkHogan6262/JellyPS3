@@ -3,9 +3,11 @@
 #include <cJSON.h>
 
 #include "network/url.h"
+#include "utils/json.h"
 
 namespace {
 const size_t kMaxServers = 8, kMaxName = 60;
+const size_t kMaxUrl = 80;  // what a line of the list shows whole: the user chooses by the address
 
 std::string text_of(const cJSON* o, const char* key) {
   const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, key);
@@ -15,7 +17,7 @@ std::string text_of(const cJSON* o, const char* key) {
 
 bool read_discovery_answer(const std::string& json, FoundServer* out) {
   *out = FoundServer();
-  cJSON* root = cJSON_ParseWithLength(json.data(), json.size());
+  cJSON* root = parse_json(json);
   const std::string address = text_of(root, "Address");
   out->id = text_of(root, "Id");
   for (char c : text_of(root, "Name"))
@@ -27,7 +29,7 @@ bool read_discovery_answer(const std::string& json, FoundServer* out) {
     out->name.resize(cut);
   }
   // Without a scheme https would be assumed: the server always gives one.
-  if (address.find("://") == std::string::npos || !normalize_server_url(address, &out->url)) return false;
+  if (address.find("://") == std::string::npos || !normalize_server_url(address, &out->url) || out->url.size() > kMaxUrl) return false;
   if (out->name.empty()) out->name = "Jellyfin";
   return true;
 }

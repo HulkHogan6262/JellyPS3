@@ -138,6 +138,7 @@ TEST(player_plays_the_clip) {
 
 struct Sound : public TsSink {
   AudioDecoder decoder;
+  std::string packet;  // the first
   std::vector<float> samples;
   uint64_t first_audio = 0, first_video = 0;
   bool on_video(std::string*, uint64_t pts) override {
@@ -146,7 +147,9 @@ struct Sound : public TsSink {
   }
   bool on_audio(std::string* d, uint64_t pts) override {
     if (!first_audio) first_audio = pts;
-    decoder.decode(reinterpret_cast<const uint8_t*>(d->data()), d->size(), &samples);
+    if (packet.empty()) packet = *d;
+    decoder.send(reinterpret_cast<const uint8_t*>(d->data()), d->size());
+    for (std::vector<float> one; decoder.receive(&one);) samples.insert(samples.end(), one.begin(), one.end());
     return true;
   }
 };
@@ -179,7 +182,20 @@ TEST(aac_decodes_the_tone) {
   std::string noise(3000, 0);
   for (size_t i = 0; i < noise.size(); i++) noise[i] = char(i * i * 7 + 13);
   std::vector<float> out;
-  s.decoder.decode(reinterpret_cast<const uint8_t*>(noise.data()), noise.size(), &out);
+  s.decoder.send(reinterpret_cast<const uint8_t*>(noise.data()), noise.size());
+  while (s.decoder.receive(&out)) {}
+  // A packet of many frames comes out one frame at a time: the whole may not fit in memory.
+  std::string many;
+  while (many.size() < 60000) many += s.packet;
+  AudioDecoder d2;
+  CHECK(d2.open(AudioDecoder::kAac));
+  d2.send(reinterpret_cast<const uint8_t*>(many.data()), many.size());
+  size_t total = 0, largest = 0;
+  while (d2.receive(&out)) {
+    total += out.size() / 2;
+    largest = std::max(largest, out.size() / 2);
+  }
+  CHECK(total > 60 * 1024 && largest <= 2048);
 }
 
 TEST(audio_queue_keeps_time) {

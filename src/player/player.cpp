@@ -139,12 +139,16 @@ bool Player::on_audio(std::string* data, uint64_t pts) {
   if (cancel_) return false;
   const uint64_t t = time(pts);
   if (!audio_open_ || t + kMargin / 10 < sound_from_) return true;
-  samples_.clear();
-  audio_decoder_.decode(reinterpret_cast<const uint8_t*>(data->data()), data->size(), &samples_);
-  if (samples_.empty()) return true;
-  limiter_.apply(samples_.data(), samples_.size() / 2);
-  sound_ = true;
-  return audio_.write(samples_.data(), samples_.size() / 2, t);
+  audio_decoder_.send(reinterpret_cast<const uint8_t*>(data->data()), data->size());
+  for (uint64_t done = 0; audio_decoder_.receive(&samples_);) {
+    const size_t frames = samples_.size() / 2;
+    if (!frames) continue;
+    limiter_.apply(samples_.data(), frames);
+    sound_ = true;
+    if (!audio_.write(samples_.data(), frames, t + done * 90 / 48)) return false;  // waits while full
+    done += frames;
+  }
+  return true;
 }
 
 bool Player::on_video(std::string* data, uint64_t pts) {

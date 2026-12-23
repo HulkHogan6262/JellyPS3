@@ -85,13 +85,17 @@ float DrawList::text_width(FontId font, const std::string& s) const {
 }
 
 std::string DrawList::fit(FontId font, const std::string& s, float room) const {
-  if (text_width(font, s) <= room) return s;
-  std::string out = s;
-  while (!out.empty() && text_width(font, out + "...") > room) {
-    while (!out.empty() && (out[out.size() - 1] & 0xC0) == 0x80) out.erase(out.size() - 1);
-    if (!out.empty()) out.erase(out.size() - 1);
+  // Once through, and no further than the line: the text may come from a server.
+  const float dots = text_width(font, "...");
+  float w = 0;
+  size_t cut = 0;  // what stays when dots must follow
+  const char* p = s.c_str();
+  while (uint32_t code = utf8_next(&p)) {
+    w += atlas_.glyph(font, code).advance;
+    if (w > room) return s.substr(0, cut) + "...";
+    if (w + dots <= room) cut = p - s.c_str();
   }
-  return out + "...";
+  return s;
 }
 
 std::vector<std::string> DrawList::wrap(FontId font, const std::string& s, float room, int max_lines) const {

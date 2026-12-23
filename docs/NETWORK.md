@@ -30,6 +30,13 @@ answer, with any name: answers only fill a list that shows the address, nothing 
 the user chooses, and the usual rules then apply. A server in a container without the host's network, or
 on another subnet, does not hear the question: its address must be typed.
 
+## What a server may send
+
+A server, or whoever stands in the middle of plain HTTP, may send anything. Answers have a size limit, and then: at most
+300,000 JSON values, 500 items in a list, 4000 bytes in a text, 40 passes in a JPEG. Sound is decoded one frame at a
+time. A home page is kept on the disk only once it has been shown to fit in memory, or it would stop the program at
+each start.
+
 ## Session
 
 - The token goes only in the `Authorization` header, never in a URL, and only to the server that

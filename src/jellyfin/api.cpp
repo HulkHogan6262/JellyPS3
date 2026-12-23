@@ -6,6 +6,7 @@
 
 #include "core/version.h"
 #include "network/url.h"
+#include "utils/json.h"
 #include "utils/log.h"
 #include "utils/text.h"
 
@@ -13,12 +14,12 @@ namespace {
 // Owns a parsed document. Every accessor accepts a missing or mistyped member.
 class Json {
  public:
-  explicit Json(const std::string& text) : root_(cJSON_ParseWithLength(text.data(), text.size())) {}
+  explicit Json(const std::string& text) : root_(parse_json(text)) {}
   ~Json() { cJSON_Delete(root_); }
   std::string str(const char* key, const char* parent = nullptr) const {
     const cJSON* o = parent ? cJSON_GetObjectItemCaseSensitive(root_, parent) : root_;
     const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, key);
-    return cJSON_IsString(v) && v->valuestring ? v->valuestring : "";
+    return json_text(v);
   }
   const cJSON* root() const { return root_; }
   int number(const char* key) const { return int(number(root_, key)); }
@@ -28,7 +29,7 @@ class Json {
   }
   static std::string text(const cJSON* o, const char* key) {
     const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, key);
-    return cJSON_IsString(v) && v->valuestring ? v->valuestring : "";
+    return json_text(v);
   }
   bool is_true(const char* key) const { return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root_, key)); }
 
@@ -54,14 +55,17 @@ bool count_bytes(void* arg, const char*, size_t n) {
 }  // namespace
 
 std::string json_quote(const std::string& s) {
-  std::string out = "\"";
+  std::string out;
+  out.reserve(s.size() * 6 + 2);  // growing would leave pieces of a password in freed memory
+  out += '"';
   for (size_t i = 0; i < s.size(); i++) {
     const unsigned char c = s[i];
     if (c == '"' || c == '\\') { out += '\\'; out += char(c); }
     else if (c < 0x20) out += format("\\u%04x", unsigned(c));
     else out += char(c);
   }
-  return out + "\"";
+  out += '"';
+  return out;
 }
 
 HttpRequest JellyfinApi::request(const std::string& path, const std::string& token) const {
@@ -133,7 +137,10 @@ ApiResult JellyfinApi::sign_in(const std::string& user, const std::string& passw
   q.method = "POST";
   q.content_type = "application/json";
   std::string quoted = json_quote(password);
-  q.body = "{\"Username\":" + json_quote(user) + ",\"Pw\":" + quoted + "}";
+  q.body = "{\"Username\":" + json_quote(user) + ",\"Pw\":";
+  q.body.reserve(q.body.size() + quoted.size() + 1);  // no copy left behind, as in json_quote
+  q.body += quoted;
+  q.body += '}';
   wipe(&quoted);
   HttpResponse r;
   ApiResult result = send(q, &r);
@@ -213,7 +220,7 @@ ImageRef image_ref(const std::string& item, const std::string& tag, ImageKind ki
   return plain_token(item) && plain_token(tag) ? ImageRef(item, tag, kind, source) : ImageRef();
 }
 std::string first_text(const cJSON* array) {
-  return cJSON_IsArray(array) && cJSON_IsString(array->child) ? array->child->valuestring : "";
+  return cJSON_IsArray(array) ? json_text(array->child) : "";
 }
 
 MediaType media_type(const std::string& s) {
@@ -270,7 +277,7 @@ void read_details(const cJSON* i, MediaItem* m) {
   const cJSON* genres = child(i, "Genres");
   int n = 0;
   for (const cJSON* g = genres ? genres->child : nullptr; g && n < 4; g = g->next, n++)
-    if (cJSON_IsString(g)) m->genres += (n ? ", " : "") + std::string(g->valuestring);
+    if (cJSON_IsString(g)) m->genres += (n ? ", " : "") + json_text(g);
   const cJSON* source = child(i, "MediaSources");
   source = source ? source->child : nullptr;
   const int chosen = child(source, "DefaultAudioStreamIndex") ? int(Json::number(source, "DefaultAudioStreamIndex")) : -1;
@@ -289,8 +296,9 @@ void read_details(const cJSON* i, MediaItem* m) {
                   fps < 30.5 && rate > 0 && rate < 1e9 && !cJSON_IsTrue(child(s, "IsInterlaced"));
     }
     const Track track = {index, title.empty() ? format("%d", index) : title, cJSON_IsTrue(child(s, "IsTextSubtitleStream")) != 0};
-    if (type == "Audio" && index >= 0) m->audios.push_back(track);
-    if (type == "Subtitle" && index >= 0) m->subtitles.push_back(track);
+    const size_t kMaxTracks = 100;  // a list that is drawn whole
+    if (type == "Audio" && index >= 0 && m->audios.size() < kMaxTracks) m->audios.push_back(track);
+    if (type == "Subtitle" && index >= 0 && m->subtitles.size() < kMaxTracks) m->subtitles.push_back(track);
     if (type == "Audio" && (m->audio.empty() || int(Json::number(s, "Index")) == chosen)) m->audio = title;
   }
   // Only what exists: a file may have changed since the server chose.
@@ -317,7 +325,9 @@ bool JellyfinApi::parse_items(const std::string& body, std::vector<MediaItem>* o
   const cJSON* list = cJSON_IsArray(j.root()) ? j.root() : child(j.root(), "Items");  // "latest" is a bare array
   if (!cJSON_IsArray(list)) return false;
   MediaItem m;
-  for (const cJSON* i = list->child; i; i = i->next)
+  // Some lists have no limit of their own, and a server may ignore the one it is given.
+  const size_t kMaxItems = 500;
+  for (const cJSON* i = list->child; i && out->size() < kMaxItems; i = i->next)
     if (read_item(i, &m)) out->push_back(m);
   *total = std::max(j.number("TotalRecordCount"), int(out->size()));
   return true;

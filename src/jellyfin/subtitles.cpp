@@ -6,6 +6,7 @@
 
 #include "renderer/font.h"
 #include "utils/text.h"
+#include "utils/json.h"
 
 namespace {
 // Karaoke in ASS makes one cue for each syllable: far more than what is said in a film.
@@ -56,7 +57,7 @@ bool clean_cue(const std::string& raw, Cue* cue) {
 
 bool parse_subtitles(const std::string& json, std::vector<Cue>* out) {
   out->clear();
-  cJSON* root = cJSON_ParseWithLength(json.data(), json.size());
+  cJSON* root = parse_json(json);
   const cJSON* list = cJSON_GetObjectItemCaseSensitive(root, "TrackEvents");
   const bool ok = cJSON_IsArray(list);
   for (const cJSON* e = ok ? list->child : nullptr; e && out->size() < kMaxCues; e = e->next) {

@@ -559,7 +559,8 @@ void Online::run_home(JellyfinApi* api, const Session& s) {
   const auto add = [&](const MediaList& list, const std::string& name, std::vector<MediaItem>* out) {
     HomePart p = {list.kind, name, ""};
     const ApiResult r = api->items(s, list, out, &total, &p.body);
-    if (r.ok()) parts.push_back(p);
+    // Twenty items take less than a tenth of this. All are kept in memory, then in one file.
+    if (r.ok() && p.body.size() < kMaxHome / 12) parts.push_back(p);
     return r;
   };
   page.result = add(MediaList(MediaList::kViews), "", &views);
@@ -576,9 +577,9 @@ void Online::run_home(JellyfinApi* api, const Session& s) {
     if ((v.collection == "movies" || v.collection == "tvshows" || v.collection.empty()) && latest++ < kMaxLatest)
       shelf(MediaList(MediaList::kLatest, v.id, "", 0, kShelf), v.name);
   if (page.result.ok()) {
+    build_home(parts, &page);
     const std::string text = pack_home(owner, parts);
     if (text != old && text.size() < kMaxHome && !write_file_atomic(data_path(kHomeFile), text)) LOGW("the home page was not saved");
-    build_home(parts, &page);
     LOGI("home: %d libraries, %d shelves", int(page.items.size()), int(page.shelves.size()));
   }
   const ApiResult r = page.result;

@@ -79,6 +79,28 @@ TEST(atlas_fits_every_resolution) {
   }
 }
 
+TEST(text_fits_its_line) {
+  FontAtlas a;
+  CHECK(build_atlas(&a, 1));
+  const DrawList l(a);
+  std::string s;
+  for (int i = 0; i < 60; i++) s += i % 3 ? "m" : "\xC3\xA9";
+  const float dots = l.text_width(kFontBody, "...");
+  for (float room = dots; room < 1400; room += 37) {
+    const std::string f = l.fit(kFontBody, s, room);
+    CHECK(l.text_width(kFontBody, f) <= room + 0.01f);
+    if (f == s) continue;
+    const size_t n = f.size() - 3;  // nothing more would have fitted
+    CHECK(f.substr(n) == "..." && s.compare(0, n, f, 0, n) == 0 && (s[n] & 0xC0) != 0x80);
+    const size_t next = n + ((s[n] & 0x80) ? 2 : 1);
+    CHECK(l.text_width(kFontBody, s.substr(0, next) + "...") > room - 0.01f);
+  }
+  CHECK(l.fit(kFontBody, s, 5000) == s && l.fit(kFontBody, "", 10).empty());
+  const uint64_t start = platform::time_us();
+  l.fit(kFontBody, std::string(200000, 'i'), 500);
+  CHECK(platform::time_us() - start < 100000);
+}
+
 // Walks through every tab in both languages, checking that nothing is drawn
 // outside the picture or beyond the capacity of the vertex buffer.
 TEST(app_navigation_and_layout) {

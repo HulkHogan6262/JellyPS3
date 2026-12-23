@@ -81,13 +81,13 @@ std::vector<Setup::Option> Setup::options(const Context& c) const {
       break;
     case kServer:
       for (const FoundServer& s : net.found)
-        add(Option::kFound, s.name, s.url + (url_is_https(s.url) ? "" : std::string("  ") + t(c, kStrSetupPlain)), s.url);
+        add(Option::kFound, s.name, (url_is_https(s.url) ? "" : t(c, kStrSetupPlain) + std::string("  ")) + s.url, s.url);
       add(Option::kType, t(c, kStrSetupType), t(c, kStrSetupTypeHint));
       if (c.connected && net.activity != kActDiscover) add(Option::kSearch, t(c, kStrSetupSearchAgain));
       break;
     case kFailed: {
       const std::string plain = plain_address(net);
-      if (!plain.empty()) add(Option::kPlain, t(c, kStrSetupUsePlain), plain + "  " + t(c, kStrSetupPlain), plain);
+      if (!plain.empty()) add(Option::kPlain, t(c, kStrSetupUsePlain), t(c, kStrSetupPlain) + std::string("  ") + plain, plain);
       if (!refused_) add(Option::kRetry, t(c, kStrHintRetry));
       add(Option::kType, t(c, kStrHintServer));
       break;
@@ -235,7 +235,7 @@ void Setup::draw(DrawList* l, const Context& c) {
     }
     case kSignIn:
       title = kStrSetupSignIn;
-      body = net.info.name.empty() ? net.server : net.info.name + "  \xE2\x80\xA2  Jellyfin " + net.info.version;
+      body = net.info.name.empty() ? net.server : net.server + "  \xE2\x80\xA2  " + net.info.name  /* the address first: the name is what the server says */;
       if (net.activity == kActNone && !net.account.ok() && !(net.account.error == kApiHttp && net.account.http == kHttpCancelled))
         trouble = c.error_text(c.lang, net.account);
       break;

@@ -126,6 +126,10 @@ TEST(image_decoding) {
   CHECK(decode_image(jpeg(), 192, 288, true, &p) && p[0] == 0 && p[96 * 4] == 255);  // round corner
   CHECK(!decode_image("", 12, 18, true, &p) && !decode_image("hello", 12, 18, true, &p));
   for (size_t n = 0; n < sizeof kJpeg; n += 7) decode_image(jpeg().substr(0, n), 12, 18, true, &p);  // no crash
+  const size_t scan = jpeg().find("\xFF\xDA");  // thousands of passes over the picture
+  std::string slow = jpeg();
+  for (int i = 0; i < 1000; i++) slow.insert(scan, "\xFF\xDA");
+  CHECK(scan != std::string::npos && !decode_image(slow, 12, 18, true, &p));
   std::string damaged = jpeg();
   for (size_t i = 2; i < damaged.size(); i++) {
     const char old = damaged[i];

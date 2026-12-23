@@ -11,8 +11,10 @@ class AudioDecoder {
   ~AudioDecoder() { close(); }
   bool open(Codec codec);
   void close();
-  // Appends interleaved left/right samples. Damaged frames are skipped and counted.
-  void decode(const uint8_t* data, size_t size, std::vector<float>* out);
+  // Gives a packet, which may hold many frames; then receive() until it returns false. One frame at a time,
+  // as 64 KB can become 300 MB of samples. Damaged frames are skipped and counted.
+  void send(const uint8_t* data, size_t size);
+  bool receive(std::vector<float>* out);  // replaces `out` by interleaved left/right samples
   int errors() const { return errors_; }
 
  private:

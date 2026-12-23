@@ -214,6 +214,21 @@ TEST(wipe_empties) {
   wipe(&s);
 }
 
+// Answers made to exhaust the memory, or the time of each picture.
+TEST(json_is_bounded) {
+  std::vector<MediaItem> v;
+  int total;
+  std::string many = "[";
+  for (int i = 0; i < 20000; i++) many += "{\"Id\":\"a\"},";
+  CHECK(JellyfinApi::parse_items(many + "{\"Id\":\"a\"}]", &v, &total) && v.size() == 500);
+  std::string name = "x";
+  for (int i = 0; i < 5000; i++) name += "\xC3\xA9";
+  CHECK(JellyfinApi::parse_items("[{\"Id\":\"a\",\"Name\":\"" + name + "\"}]", &v, &total) && v.size() == 1 && v[0].name.size() == 3999);
+  std::string values = "[0";
+  for (int i = 0; i < 400000; i++) values += ",0";
+  CHECK(!JellyfinApi::parse_items(values + "]", &v, &total) && v.empty());
+}
+
 TEST(discovery_answers) {
   FoundServer s;
   CHECK(read_discovery_answer("{\"Address\":\"http://192.168.1.85:8096\",\"Id\":\"912d\",\"Name\":\"Salon\",\"EndpointAddress\":null}", &s));
@@ -225,6 +240,8 @@ TEST(discovery_answers) {
   std::string name;
   for (int i = 0; i < 100; i++) name += "\xC3\xA9";
   CHECK(read_discovery_answer("{\"Address\":\"https://a.org\",\"Name\":\"x" + name + "\"}", &s) && s.name.size() == 59);
+  CHECK(!read_discovery_answer("{\"Address\":\"http://192.168.1.66/" + std::string(200, 'a') + "\"}", &s));  // the end would be hidden
+  CHECK(read_discovery_answer("{\"Address\":\"https://a.org\"}", &s));
   std::vector<FoundServer> list;
   CHECK(add_server(s, &list) && !add_server(s, &list));
   for (int i = 0; i < 20; i++) {

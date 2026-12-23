@@ -201,7 +201,8 @@ Version 0.9.3, reported as good on the HEN console, without details by item. Not
     same place in that language.
 40. Text subtitles (SUBRIP, ASS): note how long they take to appear the first time, then whether they are in
     step, also after a move. The film must not stop meanwhile.
-41. Picture subtitles (PGSSUB, DVDSUB): the film starts again with them. RPCS3 checks used text only.
+41. Picture subtitles (PGSSUB, DVDSUB): the film starts again with them. Since then checked in RPCS3 with
+    made-up PGS and DVDSUB: they are in the decoded pictures at the right times, also after a jump. Not on a console.
 42. A converted film in 1080p, then in 720p: note how long each takes to start.
 
 Version 0.9.4 on the HEN console: 45 and 47 confirmed. 43: the screens work, but the server was not found by
@@ -240,7 +241,8 @@ of the server's own description. Only a real server with Intro Skipper proves 53
 55. An episode without marks, up to its end: the next one is offered on a page of its own.
 56. Triangle, "Skip intros by itself": the next intro is left out without a button.
 
-Version 0.9.7, not done yet. In RPCS3 a film of 16 Mbit/s plays without a dropped picture; it proves nothing
+Version 0.9.7: playback without conversion reported as working on the HEN console, without the bit rate nor the
+figures of the Video tab, so 57 to 59 stay open. In RPCS3 a film of 16 Mbit/s plays without a dropped picture; it proves nothing
 about the speed of a console's decoder:
 
 57. An H.264 1080p film between 10 and 20 Mbit/s, a few minutes: then the Video tab, for the pictures dropped, the

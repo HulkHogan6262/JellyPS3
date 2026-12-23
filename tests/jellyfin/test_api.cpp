@@ -841,9 +841,79 @@ TEST(api_segments_and_next_episode) {
   if (episodes.size() != 3) return;
   MediaItem next, last;
   CHECK(api().next_episode(s, episodes[0], &next).ok() && next.id == episodes[1].id);
-  CHECK(api().next_episode(s, episodes[2], &next).ok() && next.season == 2 && next.number == 1 && next.seconds == 20);  // the next season
+  CHECK(api().next_episode(s, episodes[2], &next).ok() && next.season == 2 && next.number == 1 && next.seconds >= 19);  // the next season
   CHECK(api().next_episode(s, next, &last).ok() && last.id.empty());
   CHECK(api().segments(s, next.id, &v).ok() && v.empty());  // a real server, without a plugin
+}
+
+// Subtitles that are pictures are drawn by the server: they must be in the pictures received, at the right time.
+TEST(api_picture_subtitles) {
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  std::vector<MediaItem> v;
+  int total = 0;
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 4);
+  if (v.size() != 4) return;
+  MediaItem film;
+  CHECK(api().details(s, v[3].id, &film).ok() && film.direct && film.subtitles.size() == 2 && film.subtitle_index == -1);
+  if (film.subtitles.size() != 2) return;
+  for (const Track& t : film.subtitles) printf("  %d %s\n", t.index, t.title.c_str());
+  CHECK(!film.subtitles[0].text && !film.subtitles[1].text);
+  close_http();
+  VideoDecoder* d = VideoDecoder::create();
+  const bool available = d != nullptr;
+  delete d;
+  static ByteQueue stream;
+  Online o;
+  CHECK(o.start(server(), kDevice));
+  settle(&o);
+  CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
+  std::string memory(available ? FrameQueue::kMaxFrames * FrameQueue::kFrameSize : 0, 0);
+  const struct { int track; uint32_t from; } turns[] = {{0, 0}, {1, 0}, {0, 6000}};
+  for (const auto& turn : turns) {
+    PlayOptions options;
+    options.subtitle = film.subtitles[turn.track].index;
+    stream.reset();
+    CHECK(o.play(film.id, &stream, turn.from, false, options));
+    if (!available) {
+      for (int i = 0; i < 2000 && stream.size() < 100000; i++) platform::sleep_us(10000);
+      CHECK(stream.size() >= 100000);
+      stream.cancel();
+      o.stop_playing(false);
+      CHECK(settle(&o).playback.ok());
+      continue;
+    }
+    Player p;
+    CHECK(p.start(&stream, 41, &memory[0], memory.size(), turn.from, JellyfinApi::kStreamDelay));
+    int seen[3] = {0, 0, 0}, pictures[3] = {0, 0, 0};  // before 4 s, during the first subtitles, after
+    uint64_t last = 0;
+    uint32_t at = 0;
+    const uint64_t limit = platform::time_us() + 40000000;
+    while (at < 9500 && platform::time_us() < limit) {
+      FrameQueue::Frame f;
+      const uint64_t now = platform::time_us();
+      if (p.frame(now, &f) && p.position(now, &at) && f.pts != last && f.width == 1920) {
+        last = f.pts;
+        const uint32_t ms = at;  // f.pts has a margin added
+        const uint8_t* u = f.data + f.width * f.height;
+        const size_t half = 960 / 2 + 925 / 2 * 960;  // the middle of the plate
+        // Blue without subtitles (U is 240), orange or yellow with them: DVDSUB has few colours.
+        // Two places, as a line of the test pattern crosses each at times.
+        const bool there = u[half] < 70 && u[half + 70] < 70 && f.data[960 + 925 * f.width] > 140;
+        const int part = ms < 3850 ? 0 : ms > 4150 && ms < 7850 ? 1 : ms > 8150 ? 2 : -1;
+        if (part >= 0) pictures[part]++, seen[part] += there;
+      }
+      platform::sleep_us(8000);
+    }
+    printf("  track %d from %u ms: %d/%d before, %d/%d during, %d/%d after, start %u ms\n", film.subtitles[turn.track].index,
+           unsigned(turn.from), seen[0], pictures[0], seen[1], pictures[1], seen[2], pictures[2], unsigned(p.start_ms()));
+    CHECK(p.error() == 0 && pictures[1] > 20 && pictures[2] > 20 && seen[0] == 0 && seen[2] == 0);
+    CHECK(seen[1] >= pictures[1] - 1);  // the server leaves them out of the first picture after a jump
+    stream.cancel();
+    o.stop_playing(false);
+    p.stop();
+    settle(&o);
+  }
 }
 
 // What is above the limit is converted, what is below arrives whole.

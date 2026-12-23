@@ -6,7 +6,8 @@
 The server listens on 127.0.0.1 only and is destroyed afterwards. Its address is
 written to DATA_DIR/tmp/api-test.cfg. With JELLYPS3_APP=1, the application's settings
 are prepared too; with JELLYPS3_APP=session it starts signed in. A series of two seasons (3 + 1 episodes), and four generated films, "Long" (7 min, small) to resume and three of 20 s: "Direct"
-(H.264 at 16 Mbit/s, AAC at a low rate, which reaches the player long after the pictures) can be sent as it is, "Convert" (HEVC 10 bits, E-AC3 5.1) cannot, and "Short" has sound for its first 5 s only.
+(H.264 at 16 Mbit/s, AAC at a low rate, which reaches the player long after the pictures) can be sent as it is, "Convert" (HEVC 10 bits, E-AC3 5.1) cannot, and "Short" has sound for its first 5 s only,
+and picture subtitles (PGS, then the same as DVDSUB) from 4 to 8 s and from 12 to 16 s.
 Accounts: tester / "pass \\"é word", and nopass without a password.
 """
 import json
@@ -21,6 +22,8 @@ import time
 import urllib.error
 import urllib.request
 import zlib
+
+from pgs import sup
 
 PASSWORD = 'pass "é\\ word'
 root = pathlib.Path(__file__).resolve().parents[2]
@@ -154,6 +157,9 @@ try:
     call("POST", "/Users/New", {"Name": "nopass"}, admin)
     if any(e.wait() for e in encoders):
         sys.exit("cannot generate the films")
+    # 600 x 150 at the bottom, orange: see api_picture_subtitles.
+    subprocess.run(["podman", "exec", "-i", box, "sh", "-c", "cat > /tmp/picture.sup"], check=True,
+                   input=sup([(4, 8), (12, 16)], (660, 850, 600, 150), (180, 200, 40)))
     # A poster for one film and for a series of one episode; more films to look at the interface.
     script = """set -e
         nfo() { printf '<?xml version="1.0" encoding="utf-8"?><movie><title>%s</title><year>2001</year><plot>%s</plot><genre>Drame</genre></movie>' "$2" "$3" > "$1"; }
@@ -161,6 +167,8 @@ try:
         /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i "mandelbrot=s=1280x720" -frames:v 1 "/media/films/Direct (2001)/backdrop.jpg"
         poster() { /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i "gradients=s=600x900:c0=$2:c1=$3:x0=0:y0=0:x1=600:y1=900:n=2" -frames:v 1 "$1/poster.jpg"; }
         short="/media/films/Short (2001)/Short (2001).mkv"
+        /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -i "$short" -fix_sub_duration -itsoffset 4 -i /tmp/picture.sup -map 0 -map 1 -map 1 -c copy -c:s:1 dvdsub -metadata:s:s:0 language=fre -metadata:s:s:1 language=eng -disposition:s 0 /tmp/short.mkv
+        mv /tmp/short.mkv "$short"
         poster "/media/films/Direct (2001)" red yellow
         mkdir -p "/media/shows/Serie/Season 01" "/media/shows/Serie/Season 02"
         for e in S01E01 S01E02 S01E03 S02E01; do ln "$short" "/media/shows/Serie/Season ${e:1:2}/Serie $e.mkv"; done
@@ -168,6 +176,7 @@ try:
         for d in "/media/films/Long (2001)" /media/shows/Serie; do
           /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i "testsrc2=s=1280x720" -frames:v 1 "$d/landscape.jpg"
         done
+        # ffmpeg starts every file at zero, hence the offset of the subtitles above, whose first is at 4 s.
         # Long has two languages, and subtitles that tell the time.
         cues() { for i in $(seq 0 2 418); do printf '%d\\n00:%02d:%02d,000 --> 00:%02d:%02d,500\\n%s\\n\\n' $((i / 2 + 1)) $((i / 60)) $((i % 60)) $(((i + 1) / 60)) $(((i + 1) % 60)) "$1"; done; }
         cues "<i>Déjà</i> là, l'été & le cœur

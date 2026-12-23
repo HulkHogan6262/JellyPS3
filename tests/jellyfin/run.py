@@ -6,7 +6,7 @@
 The server listens on 127.0.0.1 only and is destroyed afterwards. Its address is
 written to DATA_DIR/tmp/api-test.cfg. With JELLYPS3_APP=1, the application's settings
 are prepared too; with JELLYPS3_APP=session it starts signed in. A series of two seasons (3 + 1 episodes), and four generated films, "Long" (7 min, small) to resume and three of 20 s: "Direct"
-(H.264, AAC at a low rate, which reaches the player long after the pictures) can be sent as it is, "Convert" (HEVC 10 bits, E-AC3 5.1) cannot, and "Short" has sound for its first 5 s only.
+(H.264 at 16 Mbit/s, AAC at a low rate, which reaches the player long after the pictures) can be sent as it is, "Convert" (HEVC 10 bits, E-AC3 5.1) cannot, and "Short" has sound for its first 5 s only.
 Accounts: tester / "pass \\"é word", and nopass without a password.
 """
 import json
@@ -31,7 +31,8 @@ image = re.search(r"^JELLYFIN_IMAGE=(.+)$", (root / "scripts/versions.env").read
 
 class Relay:
     """Stands between the application and Jellyfin. A connection to `control` that sends "off" cuts everything
-    and refuses what comes next, as a server that restarts; "on" brings it back.
+    and refuses what comes next, as a server that restarts; "on" brings it back, "slow"
+    lets 8 Mbit/s through.
     It also answers for /MediaSegments/, which a server without a plugin leaves empty, from `segments`:
     {item: [(type, start, end)]}, in seconds."""
 
@@ -39,6 +40,7 @@ class Relay:
         self.target, self.open, self.on = target, [], True
         self.lock = threading.Lock()
         self.segments = {}
+        self.slow = False
         self.control = socket.create_server(("127.0.0.1", 0))
         self.server = socket.create_server(("127.0.0.1", 0))
         self.port = self.server.getsockname()[1]
@@ -68,6 +70,8 @@ class Relay:
                     a.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
                     continue
                 b.sendall(piece)
+                if self.slow:
+                    time.sleep(len(piece) / 1e6)
         except OSError:
             pass
         for s in (a, b):
@@ -80,6 +84,7 @@ class Relay:
         while True:
             c, _ = self.control.accept()
             word = c.recv(200).split()[1].strip(b"/")  # "GET /off HTTP/1.1"
+            self.slow = word == b"slow"
             if word == b"off" and self.on:
                 self.on = False
                 self.server.shutdown(socket.SHUT_RDWR)  # wakes accept()
@@ -110,7 +115,7 @@ try:
               "sine=frequency=440:beep_factor=4:sample_rate=48000", "-t", "20"]
     small = [a.replace("1920x1080", "640x360") for a in source]
     films = {"Direct": ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-level", "4.1",
-                        "-refs", "4", "-b:v", "8M", "-c:a", "aac", "-ac", "2", "-b:a", "64k"],
+                        "-refs", "4", "-b:v", "16M", "-c:a", "aac", "-ac", "2", "-b:a", "64k"],
              "Short": ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-level", "4.1",
                        "-refs", "4", "-b:v", "4M", "-af", "atrim=end=5", "-c:a", "aac", "-ac", "2"],
              "Convert": ["-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-preset", "ultrafast", "-b:v", "6M",

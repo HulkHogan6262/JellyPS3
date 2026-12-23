@@ -43,6 +43,8 @@ bool Player::begin(int level, void* memory, size_t size) {
   waits_ = 0;
   offset_ = end_ = 0;
   last_ms_ = 0;
+  start_ms_ = 0;
+  begun_us_ = platform::time_us();
   started_ = thread_.start("jellyps3-player", thread_main, this, 256 * 1024);
   return started_;
 }
@@ -56,7 +58,7 @@ void Player::stop() {
   thread_.join();
   output_.reset();
   started_ = false;
-  LOGI("player: %d pictures shown, %d dropped, sound %d, %d gaps, %d waits, error %08x", shown(), dropped(),
+  LOGI("player: first picture after %u ms, %d shown, %d dropped, sound %d, %d gaps, %d waits, error %08x", unsigned(start_ms_), shown(), dropped(),
        int(sound_), sound_gaps(), waits_, unsigned(error_));
   platform::MemoryInfo memory;
   if (platform::memory_info(&memory)) LOGI("player: %u KB left to the process", unsigned(memory.available / 1024));
@@ -164,6 +166,9 @@ bool Player::ready(uint64_t now) {
   const bool most = audio_.full() && (queue_.filled() || units_.empty());
   if (!(queue_.filled() && sound) && !most) return false;
   if (!stream_ || stream_->ended() || stream_->size() >= kReserve) return true;
+  // Two seconds are decoded or about to be, which is more than a light video's reserve takes to say.
+  // Not after a wait: this network, or this server, needs more.
+  if (!waits_ && audio_.full()) return true;
   if (!full_us_) full_us_ = now;
   return now - full_us_ > kPatienceUs;
 }
@@ -186,7 +191,9 @@ bool Player::frame(uint64_t now_us, FrameQueue::Frame* out) {
   }
   if (!clock_set_) return false;
   if (clock_running_ && sound_ && units_.full()) audio_.skip_missing();
-  return queue_.present(clock_running_ ? clock(now_us) : clock_pts_, out);
+  const bool present = queue_.present(clock_running_ ? clock(now_us) : clock_pts_, out);
+  if (present && !start_ms_) start_ms_ = std::max(1u, uint32_t((platform::time_us() - begun_us_) / 1000));
+  return present;
 }
 
 uint64_t Player::clock(uint64_t now_us) const {

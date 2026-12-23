@@ -10,7 +10,7 @@
 #   make test-api(-ps3)  sign-in against a real Jellyfin server started in a container
 #   make test-tls-ps3  mbedTLS self-tests as a PS3 program, run in RPCS3
 #   make run-rpcs3  installs the package content in a private RPCS3 and starts it
-VERSION  := 0.9.6
+VERSION  := 0.9.7
 TITLE    := JellyPS3
 TITLE_ID := JFPS30001
 CONTENT_ID := UP0001-$(TITLE_ID)_00-0000000000000000
@@ -220,15 +220,15 @@ test-online-ps3: $(B)/ps3/probe.self $(PKG) $(B)/ps3/JellyPS3.self
 
 $(B)/ps3/api-tests.elf: $(API_TEST_SRC:%.cpp=$(B)/ps3/%.o) $(PS3_PLATFORM_OBJ) $(B)/ps3/$(CJSON).o $(FONT_OBJ)
 	ppu-g++ $(PS3_LDFLAGS) $^ $(PS3_LIBS) -o $@
-# In two halves at the same time: a film is played at its real speed.
+# In four parts at the same time: a film is played at its real speed.
 test-api-ps3: $(B)/ps3/api-tests.self $(PKG) $(B)/ps3/JellyPS3.self
-	@for p in 0 1 2; do $(MAKE) --no-print-directory api-ps3-part RPCS3_INSTANCE=api$$p PART=$$p & done; wait
-	@for p in 0 1 2; do grep -q 'TESTS PASSED' $(B)/ps3/api-tests-$$p.log || exit 1; done
+	@for p in 0 1 2 3; do $(MAKE) --no-print-directory api-ps3-part RPCS3_INSTANCE=api$$p PART=$$p & done; wait
+	@for p in 0 1 2 3; do grep -q 'TESTS PASSED' $(B)/ps3/api-tests-$$p.log || exit 1; done
 .PHONY: api-ps3-part
 api-ps3-part:
 	RPCS3_INSTANCE=$(RPCS3_INSTANCE) scripts/install-rpcs3.sh $(TITLE_ID)
 	cp $(B)/ps3/api-tests.self $(RPCS3_USRDIR)/api-tests.self
-	TEST_PART=$(PART)/3 RPCS3_INSTANCE=$(RPCS3_INSTANCE) tests/jellyfin/run.py $(RPCS3_USRDIR) -- scripts/run-rpcs3.sh -t 240 \
+	TEST_PART=$(PART)/4 RPCS3_INSTANCE=$(RPCS3_INSTANCE) tests/jellyfin/run.py $(RPCS3_USRDIR) -- scripts/run-rpcs3.sh -t 240 \
 	  -m 'TESTS (PASSED|FAILED)' $(RPCS3_USRDIR)/api-tests.self > $(B)/ps3/api-tests-$(PART).log
 	@grep -E '^(ok|FAIL|TESTS)|^ +FAILED' $(B)/ps3/api-tests-$(PART).log
 

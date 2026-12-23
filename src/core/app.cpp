@@ -511,6 +511,10 @@ void App::draw_video(DrawList* l) {
     y = row(l, y, kStrPlayResult, player_.error() ? format("%s  (%08X)", t(kStrVidDecode), unsigned(player_.error()))
               : play_counts(),
             good ? kGood : kBad);
+    if (player_.start_ms()) {
+      const unsigned tenths = (player_.start_ms() + 50) / 100;
+      y = row(l, y, kStrPlayStart, format("%u%c%u s   %s : %d", tenths / 10, fr ? ',' : '.', tenths % 10, t(kStrPlayWaits), player_.waits()), kText);
+    }
   }
   if (video_state_ != kVideoDone) {
     l->text(kFontBody, kMarginX, y, t(video_state_ == kVideoRunning ? kStrVidRunning : kStrVidIntro), kMuted);
@@ -636,6 +640,7 @@ void App::start_film() {
   film_.start_ms = film_.position_ms = browser_.play_start() * 1000;
   film_.shown_until = now_ + kBarUs;
   film_.options.small = small_video();
+  film_.options.max_rate = max_rate();
   watching_ = want_play_ = true;
 }
 
@@ -670,9 +675,26 @@ void App::start_next(bool by_itself) {
     if (a.index == film_.tracks.audio) options.audio_title = a.title;
   if (const Track* s = film_.tracks.find_subtitle(film_.tracks.subtitle)) options.subtitle_title = s->title;
   options.small = small_video();
+  options.max_rate = max_rate();
   browser_.play_next(MediaItem(film_.next));
   start_film();
   film_.options = options;
+}
+
+uint32_t App::max_rate() const {
+  const int m = config_.get_int("direct_mbits", 20);
+  return uint32_t(m == 10 || m == 30 ? m : 20) * 1000000;
+}
+
+// Pictures heavier than what conversions give: this console, or the network, may not follow.
+void App::check_weight() {
+  if (!film_.tracks.direct || film_.tracks.rate <= JellyfinApi::kConverted || film_.options.max_rate <= JellyfinApi::kConverted) return;
+  const int shown = player_.shown(), dropped = player_.dropped();
+  if (player_.waits() < 2 && (shown + dropped < 240 || dropped * 20 < shown)) return;
+  LOGW("film: %u bits/s is too much, %d waits, %d of %d pictures dropped", unsigned(film_.tracks.rate), player_.waits(), dropped, shown + dropped);
+  film_.options.max_rate = JellyfinApi::kConverted;  // for this film only
+  film_.too_heavy_until = now_ + 2 * kBarUs;
+  play_from(film_.position_ms);
 }
 
 void App::skip(const Segment& s) {
@@ -741,6 +763,8 @@ std::vector<App::TrackRow> App::track_rows() const {
   const bool skip = config_.get_int("skip_intro", 0) != 0, next = config_.get_int("next_episode", 1) != 0;
   rows.push_back({TrackRow::kTitle, 0, t(kStrOptPlayback), false});
   rows.push_back({TrackRow::kSkipIntro, !skip, std::string(t(kStrOptSkipIntro)) + " : " + t(skip ? kStrYes : kStrNo), skip});
+  const int now = int(max_rate() / 1000000);
+  rows.push_back({TrackRow::kRate, now == 30 ? 10 : now + 10, t(kStrOptRate) + format(" %d Mbit/s", now), false});
   rows.push_back({TrackRow::kNextEpisode, !next, std::string(t(kStrOptNext)) + " : " + t(next ? kStrYes : kStrNo), next});
   return rows;
 }
@@ -764,6 +788,11 @@ void App::update_tracks(uint32_t hit, uint32_t nav) {
   } else if ((hit & kCross) && (rows[film_.row].kind == TrackRow::kSkipIntro || rows[film_.row].kind == TrackRow::kNextEpisode)) {
     config_.set_int(rows[film_.row].kind == TrackRow::kSkipIntro ? "skip_intro" : "next_episode", rows[film_.row].value);
     save();
+  } else if ((hit & kCross) && rows[film_.row].kind == TrackRow::kRate) {
+    config_.set_int("direct_mbits", rows[film_.row].value);
+    save();
+    film_.options.max_rate = max_rate();  // the film goes on as it is until its next start
+    if (film_.tracks.rate && film_.tracks.direct != (film_.tracks.rate <= max_rate())) play_from(film_.position_ms);
   } else if (hit & kCross) {
     film_.choosing = false;
     if (!rows[film_.row].chosen) choose_track(rows[film_.row]);
@@ -859,6 +888,7 @@ void App::update_film(uint32_t hit, uint32_t nav) {
     film_.tries = 0;
     if (film_.position_ms > film_.start_ms + 60000) film_.retries = 0;
     if (!film_.seeking && update_segments(hit)) return;
+    if (!film_.seeking && !want_play_) check_weight();
   }
   if (hit) film_.shown_until = now_ + kBarUs;
   if ((hit & kTriangle) && film_.have_tracks) open_tracks();
@@ -936,8 +966,7 @@ void App::end_playback() {
 
 std::string App::play_counts() const {
   return format("%s : %d   %s : %d   ", t(kStrPlayShown), player_.shown(), t(kStrPlayDropped), player_.dropped()) +
-         (player_.has_sound() ? format("%s : %d", t(kStrPlayGaps), player_.sound_gaps()) : std::string(t(kStrPlaySilent))) +
-         (player_.waits() ? format("   %s : %d", t(kStrPlayWaits), player_.waits()) : std::string());
+         (player_.has_sound() ? format("%s : %d", t(kStrPlayGaps), player_.sound_gaps()) : std::string(t(kStrPlaySilent)));
 }
 
 bool App::video_frame(FrameQueue::Frame* out) {
@@ -1057,6 +1086,7 @@ void App::draw_film(DrawList* l) {
   }
   draw_offers(l, bar);
   if (film_.over) return;
+  if (now_ < film_.too_heavy_until) l->text(kFontBody, kLayoutW / 2, kMarginY, t(kStrTooHeavy), kText, kAlignCenter);
   if (now_ < film_.failed_until) l->text(kFontBody, kLayoutW / 2, kMarginY, t(kStrTracksFailed), kBad, kAlignCenter);
   if (!bar) return;
   l->gradient_v(0, 470, kLayoutW, kLayoutH - 470, rgb(0x080B18, 0), rgb(0x080B18, 0.95f));

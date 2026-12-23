@@ -42,6 +42,9 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
 - **First launch:** `Setup` stands in for `Browser` while nobody is signed in: language, server, account. Like
   it, it returns wishes to `App`; it starts `Online` actions itself, one at a time, and leaves a screen only
   on their result. `Online::discover` finds local servers and is cancelled by the next action.
+- **Weight of a film:** the server sends pictures as they are when they are under the rate that is asked for, and
+  converts to that same rate otherwise. The rate is therefore only raised above 10 Mbit/s for a film whose
+  details say that it needs no conversion. Two waits, or one picture in twenty dropped, lower it for that film.
 - **Segments and next episode:** `/MediaSegments` and the next episode are asked for on the connection of the
   reports, after the first picture, so that they never delay a start. Skipping is a seek. `App::Film` holds
   what is offered; the countdown follows the film, so a pause stops it too.

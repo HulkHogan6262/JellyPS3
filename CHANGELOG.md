@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.7 (unreleased)
+
+- H.264 films up to 20 Mbit/s are played without conversion, instead of 10. Triangle during a film sets the
+  limit: 10, 20 or 30.
+- When the console or the network does not follow, the film goes on converted by the server, and says so.
+- A playback starts as soon as two seconds are ready, instead of waiting up to three seconds more when a
+  light film, or a slow server, did not fill the reserve.
+- The Video tab tells how long the last playback took to start.
+
 ## 0.9.6 (unreleased)
 
 - At the end of an episode the next one starts by itself, after ten seconds during which Cross starts it at

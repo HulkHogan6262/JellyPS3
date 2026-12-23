@@ -33,6 +33,7 @@ class Player : private TsSink {
   bool position(uint64_t now_us, uint32_t* ms) const;  // in the film; false before the first picture
 
   uint32_t error() const { return error_; }
+  uint32_t start_ms() const { return start_ms_; }  // from start() to the first picture; 0 before it
   int shown() const { return queue_.shown(); }
   int dropped() const { return queue_.dropped(); }
   bool waiting() const { return !clock_running_ && !paused_; }  // filling up, at the start or after a slow moment
@@ -62,6 +63,8 @@ class Player : private TsSink {
   bool started_ = false;
   std::atomic<bool> cancel_{false}, decoded_{false}, sound_{false};
   std::atomic<uint32_t> error_{0};
+  uint32_t start_ms_ = 0;
+  uint64_t begun_us_ = 0;
   uint32_t from_ms_ = 0, delay_ = 0;
   std::atomic<int32_t> base_ms_{0};  // what separates our time scale from the film's
 

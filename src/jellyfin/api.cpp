@@ -283,9 +283,10 @@ void read_details(const cJSON* i, MediaItem* m) {
       // The limits of stream(). A mistake is harmless: the server decides, this only tells what it will do.
       const double fps = Json::number(s, "RealFrameRate") > 0 ? Json::number(s, "RealFrameRate") : Json::number(s, "AverageFrameRate");
       const double rate = Json::number(s, "BitRate");
+      if (rate > 0 && rate < 1e9) m->rate = uint32_t(rate);
       m->direct = Json::text(s, "Codec") == "h264" && Json::number(s, "BitDepth") <= 8 && Json::number(s, "Level") <= 41 &&
                   Json::number(s, "Width") <= 1920 && Json::number(s, "Height") <= 1080 && Json::number(s, "RefFrames") <= 4 &&
-                  fps < 30.5 && rate > 0 && rate <= 10e6 && !cJSON_IsTrue(child(s, "IsInterlaced"));
+                  fps < 30.5 && rate > 0 && rate < 1e9 && !cJSON_IsTrue(child(s, "IsInterlaced"));
     }
     const Track track = {index, title.empty() ? format("%d", index) : title, cJSON_IsTrue(child(s, "IsTextSubtitleStream")) != 0};
     if (type == "Audio" && index >= 0) m->audios.push_back(track);
@@ -415,7 +416,7 @@ ApiResult JellyfinApi::stream(const Session& session, const std::string& item, c
                           "&playSessionId=" + play_id +
                           "&videoCodec=h264&profile=high&level=41&maxRefFrames=4&maxVideoBitDepth=8"
                           "&maxFramerate=30&deInterlace=true" +
-                          (choice.small ? "&maxWidth=1280&maxHeight=720&videoBitRate=5000000" : "&maxWidth=1920&maxHeight=1080&videoBitRate=10000000") +
+                          (choice.small ? std::string("&maxWidth=1280&maxHeight=720&videoBitRate=5000000") : format("&maxWidth=1920&maxHeight=1080&videoBitRate=%u", unsigned(choice.rate))) +
                           "&audioCodec=aac&audioBitRate=384000&maxAudioChannels=6&audioSampleRate=48000&context=Streaming" +
                           (choice.audio >= 0 ? format("&audioStreamIndex=%d", choice.audio) : std::string()) +
                           (choice.burn >= 0 ? format("&subtitleStreamIndex=%d&subtitleMethod=Encode", choice.burn) : std::string()) +

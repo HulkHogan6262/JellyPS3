@@ -187,6 +187,9 @@
   X(NextStill, "Still there?", "Toujours là ?") \
   X(OptPlayback, "Playback", "Lecture") \
   X(OptSkipIntro, "Skip intros by itself", "Passer les intros tout seul") \
+  X(OptRate, "H.264 without conversion up to", "H.264 sans conversion jusqu'à") \
+  X(TooHeavy, "Too heavy for the console or the network: converted by the server", "Trop lourd pour la console ou le réseau : converti par le serveur") \
+  X(PlayStart, "Time to start", "Temps de démarrage") \
   X(OptNext, "Play the next episode by itself", "Enchaîner les épisodes") \
   X(HintTracks, "Options", "Options") \
   X(HintChoose, "Choose", "Choisir") \

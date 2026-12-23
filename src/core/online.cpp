@@ -656,7 +656,8 @@ JellyfinApi::Choice Online::choose(const PlayOptions& o) {
   PlayTracks t;
   t.audios = film_.audios;
   t.subtitles = film_.subtitles;
-  t.direct = film_.direct;
+  t.direct = film_.direct && film_.rate <= o.max_rate;
+  t.rate = film_.direct ? film_.rate : 0;
   t.audio = audio_ = o.audio == PlayOptions::kServer ? film_.audio_index : o.audio;
   t.subtitle = o.subtitle == PlayOptions::kServer ? film_.subtitle_index : o.subtitle;
   if (o.alike) {
@@ -675,6 +676,7 @@ JellyfinApi::Choice Online::choose(const PlayOptions& o) {
   if (s && (!s->text || o.burn)) c.burn = t.subtitle;
   // Pictures the console decodes as they are cost the server nothing: they stay whole.
   c.small = o.small && (!t.direct || c.burn >= 0);
+  if (t.direct && c.burn < 0) c.rate = std::max(o.max_rate, uint32_t(JellyfinApi::kConverted));
   subtitle_ = t.subtitle;
   wanted_ = c.burn >= 0 ? -1 : t.subtitle;
   if (c.burn >= 0) poll_subtitles();  // or the same ones, wanted again soon, would pass for fetched

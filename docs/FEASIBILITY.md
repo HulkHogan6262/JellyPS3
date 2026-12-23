@@ -239,3 +239,11 @@ of the server's own description. Only a real server with Intro Skipper proves 53
 54. The credits: the next episode is offered, starts after ten seconds, and the one before is marked as watched.
 55. An episode without marks, up to its end: the next one is offered on a page of its own.
 56. Triangle, "Skip intros by itself": the next intro is left out without a button.
+
+Version 0.9.7, not done yet. In RPCS3 a film of 16 Mbit/s plays without a dropped picture; it proves nothing
+about the speed of a console's decoder:
+
+57. An H.264 1080p film between 10 and 20 Mbit/s, a few minutes: then the Video tab, for the pictures dropped, the
+    waits and the start.
+58. The same with the limit at 30 and a film above 20, if there is one.
+59. The time to start of a converted film, in the Video tab.

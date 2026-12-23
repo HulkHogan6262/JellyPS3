@@ -69,10 +69,14 @@ class JellyfinApi {
   // Lasts as long as the playback. `sink` as in HttpRequest.
   // From `start_ms` on, or up to several seconds before when the pictures are sent as they are:
   // the server can only cut at a key picture. Time stamps are those of the film plus kStreamDelay.
+  static const uint32_t kConverted = 10000000;
   struct Choice {
     int audio = -1;      // track; -1: the server chooses
     int burn = -1;       // subtitles to draw into the pictures, which are then converted; -1: none
     bool small = false;  // 720p at most
+    // Pictures sent as they are, up to that many bits a second; the server also converts to that rate,
+    // so it only goes above kConverted for a film known to need no conversion.
+    uint32_t rate = kConverted;
   };
   static const uint32_t kStreamDelay = 1400 * 90;  // 90 kHz; ffmpeg's transport streams all begin there
   ApiResult stream(const Session& session, const std::string& item, const std::string& play_id, uint32_t start_ms, const Choice& choice,

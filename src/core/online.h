@@ -47,6 +47,7 @@ struct PlayOptions {
   int audio = kServer, subtitle = kServer;
   bool burn = false;   // even subtitles that are text: the console has no letters for them
   bool small = false;  // converted pictures are 720p at most
+  uint32_t max_rate = JellyfinApi::kConverted;  // pictures heavier than that are converted, bits a second
   // After another episode: the tracks with the same titles, where there are.
   bool alike = false;
   std::string audio_title, subtitle_title;  // empty subtitle: none
@@ -62,7 +63,8 @@ struct PlayExtras {
 struct PlayTracks {
   std::vector<Track> audios, subtitles;
   int audio = -1, subtitle = -1;  // in use
-  bool direct = false;
+  bool direct = false;    // the pictures are sent as they are
+  uint32_t rate = 0;      // of pictures the console can decode, 0: they are of another kind
   const Track* find_subtitle(int index) const {
     for (const Track& t : subtitles)
       if (t.index == index) return &t;

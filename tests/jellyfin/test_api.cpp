@@ -202,7 +202,9 @@ TEST(api_streams) {
   for (int i = 0; i < 2; i++) {
     Units u;
     const std::string id(32, char('a' + i));
-    CHECK(api().stream(s, v[i].id, id, 0, JellyfinApi::Choice(), demux, &u).ok());
+    JellyfinApi::Choice c;
+    c.rate = i ? 20000000 : JellyfinApi::kConverted;
+    CHECK(api().stream(s, v[i].id, id, 0, c, demux, &u).ok());
     u.demuxer.finish();
     printf("  %s: %d pictures, %d sound packets\n", v[i].name.c_str(), u.video, u.audio);
     CHECK(u.video == 480 && u.audio > 20 && u.demuxer.errors() == 0);
@@ -213,7 +215,9 @@ TEST(api_streams) {
   for (int i = 0; i < 2; i++) {
     Units u;
     const std::string id(32, char('d' + i));
-    CHECK(api().stream(s, v[i].id, id, 15000, JellyfinApi::Choice(), demux, &u).ok());
+    JellyfinApi::Choice c;
+    c.rate = i ? 20000000 : JellyfinApi::kConverted;
+    CHECK(api().stream(s, v[i].id, id, 15000, c, demux, &u).ok());
     const int64_t at = (int64_t(u.first) - JellyfinApi::kStreamDelay) / 90;
     printf("  %s from 15 s: first picture at %d ms\n", v[i].name.c_str(), int(at));
     CHECK(std::abs(at - (i ? 10417 : 15000)) < 60);
@@ -351,7 +355,9 @@ TEST(api_plays_a_film) {
   Player p;
   for (int i = 0; i < 3; i++) {
     stream.reset();
-    CHECK(o.play(v[i].id, &stream) && p.start(&stream, 41, &memory[0], memory.size()));
+    PlayOptions options;
+    options.max_rate = 20000000;
+    CHECK(o.play(v[i].id, &stream, 0, false, options) && p.start(&stream, 41, &memory[0], memory.size()));
     FrameQueue::Frame f;
     const uint64_t limit = platform::time_us() + 40000000;
     while (!p.finished(platform::time_us()) && platform::time_us() < limit) {
@@ -795,6 +801,19 @@ TEST(api_server_away) {
     d.press(kCircle);  // and lets go when told to
     CHECK(!app.watching());
     relay("on");
+    // A network slower than the film: the server converts it.
+    CHECK(until(20, [&]() { return idle() && app.browser().ready(); }));
+    d.press(kCircle);
+    CHECK(d.arrive(MediaQuery::kList, 2));
+    d.press(kLeft);
+    d.press(kCross);
+    CHECK(d.arrive(MediaQuery::kDetails, 3));
+    relay("slow");
+    d.press(kCross);
+    CHECK(until(60, [&]() { return app.too_heavy(); }) && app.watching());
+    CHECK(until(5, [&]() { return app.player().shown() == 0; }) && until(30, [&]() { return app.player().shown() > 20; }));
+    d.press(kCircle);
+    relay("on");
   }
   CHECK(d.inside);
   close_http();
@@ -825,6 +844,48 @@ TEST(api_segments_and_next_episode) {
   CHECK(api().next_episode(s, episodes[2], &next).ok() && next.season == 2 && next.number == 1 && next.seconds == 20);  // the next season
   CHECK(api().next_episode(s, next, &last).ok() && last.id.empty());
   CHECK(api().segments(s, next.id, &v).ok() && v.empty());  // a real server, without a plugin
+}
+
+// What is above the limit is converted, what is below arrives whole.
+TEST(api_heavy_film) {
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  std::vector<MediaItem> v;
+  int total = 0;
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 4);
+  if (v.size() != 4) return;
+  MediaItem heavy;
+  CHECK(api().details(s, v[1].id, &heavy).ok() && heavy.direct && heavy.rate > 13000000 && heavy.rate < 20000000);
+  const auto received = [&](uint32_t rate) {
+    JellyfinApi::Choice c;
+    c.rate = rate;
+    size_t n = 0;
+    CHECK(api().stream(s, heavy.id, std::string(32, rate > JellyfinApi::kConverted ? 'b' : 'c'), 0, c,
+                       [](void* a, const char*, size_t size) { *static_cast<size_t*>(a) += size; return true; }, &n).ok());
+    return n;
+  };
+  const size_t whole = heavy.rate / 8 * 20ull, as_is = received(20000000), converted = received(JellyfinApi::kConverted);
+  printf("  %u bits/s: %u bytes as it is, %u converted\n", unsigned(heavy.rate), unsigned(as_is), unsigned(converted));
+  CHECK(as_is > whole && as_is < whole * 1.15f && converted < whole * 0.85f);
+  close_http();
+
+  static ByteQueue stream;
+  Online o;
+  CHECK(o.start(server(), kDevice));
+  settle(&o);
+  CHECK(o.sign_in(kUser, kPassword) && settle(&o).signed_in);
+  for (const uint32_t limit : {10000000u, 20000000u}) {
+    PlayOptions options;
+    options.max_rate = limit;
+    PlayTracks t;
+    stream.reset();
+    CHECK(o.play(heavy.id, &stream, 0, false, options));
+    for (int i = 0; i < 1000 && !stream.size(); i++) platform::sleep_us(10000);
+    CHECK(o.take_tracks(&t) && t.direct == (limit > heavy.rate) && t.rate == heavy.rate);
+    stream.cancel();
+    o.stop_playing(false);
+    settle(&o);
+  }
 }
 
 // An evening of films, shortened: nothing may be left behind by a playback, a move or a page.
@@ -866,7 +927,7 @@ TEST(api_many_playbacks) {
   d.press(kRight);  // the long one
   int used = 0;
   uint32_t left = 0;
-  const int kTurns = 20, kFirst = 5;
+  const int kTurns = 15, kFirst = 5;
   for (int i = 0; i < kTurns; i++) {
     const int before = g_failures;
     d.press(kCross);

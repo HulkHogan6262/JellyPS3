@@ -58,6 +58,7 @@ class App {
   void show(Tab tab) { tab_ = tab, settings_ = true; }
   bool watching() const { return watching_; }
   bool lost() const { return film_.lost; }
+  bool too_heavy() const { return film_.too_heavy_until != 0; }
   const std::string& film_id() const { return film_.id; }
   uint32_t film_position() const { return film_.position_ms; }
   int film_segment() const { return film_.segment; }
@@ -112,7 +113,7 @@ class App {
   void draw_film(DrawList* l);
   void draw_subtitles(DrawList* l, float bottom);
   struct TrackRow {
-    enum Kind { kTitle, kAudio, kSubtitle, kQuality, kSkipIntro, kNextEpisode } kind;
+    enum Kind { kTitle, kAudio, kSubtitle, kQuality, kSkipIntro, kNextEpisode, kRate } kind;
     int value;
     std::string text;
     bool chosen;
@@ -177,6 +178,7 @@ class App {
     uint64_t failed_until = 0;  // the message about it
     bool choosing = false;      // the list of tracks is open
     int row = 0;
+    uint64_t too_heavy_until = 0;  // the message about it
     std::vector<Segment> segments;
     int segment = -1;            // being shown
     uint64_t segment_until = 0;  // the button to skip it, without the bar
@@ -188,6 +190,8 @@ class App {
     uint64_t over_until = 0;     // when it starts by itself, 0: never
   } film_;
   int in_a_row_ = 0;             // episodes started without a button being touched
+  uint32_t max_rate() const;  // of pictures played without conversion
+  void check_weight();
   bool goes_on() const { return config_.get_int("next_episode", 1) != 0 && in_a_row_ < 4; }
   void start_film();
   void stop_film();

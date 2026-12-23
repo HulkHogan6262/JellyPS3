@@ -45,7 +45,8 @@ struct MediaItem {
   std::string rating, age, genres, video, audio;
   std::vector<Track> audios, subtitles;
   int audio_index = -1, subtitle_index = -1;  // the server's choice for this user; -1: none
-  bool direct = false;                        // the console decodes the pictures as they are
+  bool direct = false;                        // the console decodes the pictures as they are, if they are not too heavy:
+  uint32_t rate = 0;                          // bits per second, 0: unknown
 
   bool playable() const { return type == kMediaMovie || type == kMediaEpisode || type == kMediaVideo; }
 };

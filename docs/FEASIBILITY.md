@@ -241,8 +241,9 @@ of the server's own description. Only a real server with Intro Skipper proves 53
 55. An episode without marks, up to its end: the next one is offered on a page of its own.
 56. Triangle, "Skip intros by itself": the next intro is left out without a button.
 
-Version 0.9.7: playback without conversion reported as working on the HEN console, without the bit rate nor the
-figures of the Video tab, so 57 to 59 stay open. In RPCS3 a film of 16 Mbit/s plays without a dropped picture; it proves nothing
+Version 0.9.7: playback without conversion reported as working on the HEN console, with a time to
+start of 1.7 s through Cloudflare. The bit rate is only known to be under 20 Mbit/s and the dropped pictures were not
+given, so 57 to 59 stay open. In RPCS3 a film of 16 Mbit/s plays without a dropped picture; it proves nothing
 about the speed of a console's decoder:
 
 57. An H.264 1080p film between 10 and 20 Mbit/s, a few minutes: then the Video tab, for the pictures dropped, the

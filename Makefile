@@ -109,14 +109,14 @@ PKG := $(B)/$(TITLE)-v$(VERSION).pkg
 PKG_ROOT := $(B)/pkg
 pkg: $(PKG)
 
-$(PKG): $(B)/ps3/JellyPS3.sprx.elf assets/sfo.xml.in assets/images/ICON0.PNG assets/images/PIC1.PNG assets/certificates/cacert.pem $(wildcard assets/video/*.ts)
+$(PKG): $(B)/ps3/JellyPS3.sprx.elf assets/sfo.xml.in assets/images/ICON0.PNG assets/images/PIC1.PNG assets/certificates/cacert.pem LICENSE THIRD_PARTY.md $(wildcard licenses/*) $(wildcard assets/video/*.ts)
 	rm -rf $(PKG_ROOT) && mkdir -p $(PKG_ROOT)/USRDIR
 	make_self_npdrm $< $(PKG_ROOT)/USRDIR/EBOOT.BIN $(CONTENT_ID) > /dev/null
 	sed 's/@VERSION@/$(SFO_VERSION)/' assets/sfo.xml.in > $(B)/sfo.xml
 	sfo --title "$(TITLE)" --appid "$(TITLE_ID)" -f $(B)/sfo.xml $(PKG_ROOT)/PARAM.SFO
 	cp assets/images/ICON0.PNG assets/images/PIC1.PNG $(PKG_ROOT)/
 	cp LICENSE $(PKG_ROOT)/USRDIR/LICENSE.txt
-	cp assets/fonts/OFL.txt $(PKG_ROOT)/USRDIR/OFL.txt
+	cp -r licenses $(PKG_ROOT)/USRDIR/licenses
 	cp THIRD_PARTY.md $(PKG_ROOT)/USRDIR/THIRD_PARTY.md
 	cp assets/certificates/cacert.pem $(PKG_ROOT)/USRDIR/cacert.pem
 	cp assets/video/*.ts $(PKG_ROOT)/USRDIR/

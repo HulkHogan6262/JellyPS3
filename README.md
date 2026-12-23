@@ -20,6 +20,7 @@ PS3 consoles with CFW or HEN, built only with free tools (PSL1GHT).
 
 ## Documentation
 
+- [Installing and using it](docs/INSTALL.md), with the known limits
 - [Building, testing, installing](docs/BUILDING.md)
 - [Feasibility study](docs/FEASIBILITY.md): what the console allows, and what remains to be proven
 - [Network, TLS and certificates](docs/NETWORK.md), including servers with their own certificate

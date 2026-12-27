@@ -89,6 +89,10 @@ class JellyfinApi {
                    uint32_t position_ms, bool paused, int audio = -1, int subtitle = -1);
   // For HttpClient::start(): the server may have to read the whole film to find them.
   HttpRequest subtitles(const Session& session, const std::string& item, int index) const;
+  // Both for HttpClient::start(). What this console obeys, told before each connection since a server that
+  // restarts forgets it; then the connection that brings the orders.
+  HttpRequest capabilities(const Session& session) const;
+  HttpRequest socket(const Session& session) const;
   // Parts that can be skipped, in order. None is not an error: most servers have no plugin for that.
   ApiResult segments(const Session& session, const std::string& item, std::vector<Segment>* out);
   static bool parse_segments(const std::string& body, std::vector<Segment>* out);

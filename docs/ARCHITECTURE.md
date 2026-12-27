@@ -81,6 +81,9 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
 - **Playback from the server:** the network thread writes to `ByteQueue` (16 MB), the player's thread
   reads from it. A full queue slows the download down. The network thread does nothing else meanwhile.
   To stop: cancel the queue first, as both threads may be waiting on it.
+- **Remote control:** `RemoteLink` (network thread) turns the server's messages into `RemoteCommand`s, which `App::obey`
+  takes once per frame. An order does what the matching button does. A film chosen elsewhere is known by its identifier
+  only: its name and length come with the tracks, from the details that `run_play` asks for anyway.
 - **Text input:** `App` asks through `take_text_request`; the platform shows its keyboard and answers
   with `text_entered`.
 - **Data shared with jobs:** `StorageReport` belongs to the job until `storage_state_` says it is

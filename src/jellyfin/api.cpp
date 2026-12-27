@@ -460,6 +460,27 @@ HttpRequest JellyfinApi::subtitles(const Session& session, const std::string& it
   return q;
 }
 
+HttpRequest JellyfinApi::capabilities(const Session& session) const {
+  const bool ok = session.server == server_;
+  HttpRequest q = request("/Sessions/Capabilities/Full", ok ? session.token : "");
+  if (!ok) q.url.clear();
+  q.method = "POST";
+  q.content_type = "application/json";
+  q.body = "{\"PlayableMediaTypes\":[\"Video\"],\"SupportsMediaControl\":true,\"SupportedCommands\":"
+           "[\"DisplayMessage\",\"SetAudioStreamIndex\",\"SetSubtitleStreamIndex\"]}";
+  q.cancel = nullptr;
+  return q;
+}
+
+HttpRequest JellyfinApi::socket(const Session& session) const {
+  const bool ok = session.server == server_;
+  HttpRequest q = request("/socket", ok ? session.token : "");
+  if (!ok) q.url.clear();
+  q.socket = true;
+  q.cancel = nullptr;
+  return q;
+}
+
 ApiResult JellyfinApi::report(const Session& session, Report what, const std::string& item, const std::string& play_id,
                               uint32_t position_ms, bool paused, int audio, int subtitle) {
   ApiResult result;

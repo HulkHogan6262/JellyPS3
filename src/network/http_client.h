@@ -40,6 +40,7 @@ struct HttpRequest {
   uint32_t stall_ms = 0;
   bool allow_http = false;  // the user chose http://; still limited to local addresses
   const std::atomic<bool>* cancel = nullptr;
+  bool socket = false;  // for start() only: asks for a WebSocket at this http(s) address
 };
 
 struct HttpResponse {
@@ -71,6 +72,13 @@ class HttpClient {
   bool poll(HttpResponse* response);
   void abandon();
 
+  // After start() of a request with `socket`, once poll() has answered kHttpOk, until abandon().
+  // Neither waits. Control frames are dealt with here.
+  enum SocketEvent { kSocketNothing, kSocketMessage, kSocketClosed };
+  SocketEvent socket_receive(std::string* message);  // whole text messages; longer than kMaxMessage: skipped
+  bool socket_send(const std::string& message);      // a short one; false: the connection is of no use any more
+  static const size_t kMaxMessage = 256 * 1024;
+
   // Fixed name resolution for tests: "host:port:address".
   void add_resolve(const std::string& entry);
   void set_user_agent(const std::string& ua) { user_agent_ = ua; }
@@ -85,6 +93,9 @@ class HttpClient {
   void conclude(Exchange* e, int code);
   Exchange* background_ = nullptr;
   void* multi_ = nullptr;
+  bool socket_ = false;       // open: `curl_` stays in `multi_`
+  std::string partial_;       // the message being received
+  bool skipping_ = false;     // it is too long
   void* curl_;
   void* resolve_;
   Tls* tls_;

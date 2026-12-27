@@ -64,6 +64,10 @@ class App {
   int film_segment() const { return film_.segment; }
   bool offers_next() const { return film_.offering || film_.over; }
   const Player& player() const { return player_; }
+  const std::string& film_name() const { return film_.name; }
+  int film_audio() const { return film_.tracks.audio; }
+  int film_subtitle() const { return film_.tracks.subtitle; }
+  const std::string& note() const { return note_.text; }
   bool in_settings() const { return settings_; }
   Browser& browser() { return browser_; }
   const Setup& setup() const { return setup_; }
@@ -107,6 +111,14 @@ class App {
   void draw_pad(DrawList* l);
   void update_settings(uint32_t hit, uint32_t nav);
   void try_play();
+  void obey(const RemoteCommand& order);  // from another device
+  void obey_film(const RemoteCommand& order);
+  void move(int seconds);
+  void draw_note(DrawList* l);
+  struct {
+    std::string title, text;
+    uint64_t until = 0;
+  } note_;  // sent by another device
   void update_film(uint32_t hit, uint32_t nav);
   void play_from(uint32_t ms);  // the film being watched
   void leave_film();

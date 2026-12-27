@@ -52,6 +52,16 @@ each start.
 - The Quick Connect secret is part of a query string, as the API requires; queries are never logged.
 - Over `http://`, password and token cross the local network unencrypted.
 
+## Orders from other devices
+
+A WebSocket to `/socket`, over the same TLS rules as every request and with the token in the `Authorization` header, brings
+what other devices ask for (`core/remote_link`, `jellyfin/remote`). It runs on the network thread without making it wait:
+moved forward every 100 ms between actions, and from the stream's callback during a film. What the console accepts is
+declared before each connection, because a server that restarts forgets it. A `KeepAlive` goes out before half of the
+time set by the server has passed; a server silent for all of it is taken for dead. Connections are tried again after 2, 4, 8... 60 s.
+An order can only start an item by its identifier (32 hexadecimal digits), act on the film being watched, or show a text.
+Messages above 256 KB are skipped.
+
 ## Cipher order
 
 ChaCha20-Poly1305 is offered first. On a real PS3 it decrypts 43.6 MB/s, against 1.7 MB/s for

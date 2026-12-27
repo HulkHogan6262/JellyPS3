@@ -34,7 +34,7 @@ each build because the signing tool draws its keys from the clock; compare
 | `make test-ps3` | The same tests as a PS3 program in RPCS3: big-endian, LV2 file system |
 | `make test-net`, `make test-net-ps3` | HTTP and TLS client against local servers with good and bad certificates |
 | `make test-online`, `make test-online-ps3` | Same client against public servers; needs Internet access |
-| `make test-api`, `make test-api-ps3` | Sign-in, lists, search, streaming and the interface itself against a real Jellyfin server in a throwaway Podman container |
+| `make test-api`, `make test-api-ps3` | Sign-in, orders from another device, lists, search, streaming and the interface itself against a real Jellyfin server in a throwaway Podman container |
 | `make test-all` | All of these, on a PC and in RPCS3, and the start of the packaged program. **Run it before a release**; GitHub only runs the first and third |
 | `make test-tls-ps3` | mbedTLS known-answer tests as a PS3 program |
 | `make desktop && build/desktop/jellyps3` | The interface in a window. Arrows, Q/W = L1/R1, T = Triangle, Enter = Cross |

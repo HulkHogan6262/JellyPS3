@@ -14,6 +14,7 @@
 #include "utils/file.h"
 #include "utils/log.h"
 #include "utils/text.h"
+#include "jellyfin/remote.h"
 
 TEST(endian_is_explicit) {
   const uint8_t b[4] = {0x12, 0x34, 0x56, 0x78};
@@ -249,4 +250,35 @@ TEST(discovery_answers) {
     add_server(s, &list);
   }
   CHECK(list.size() == 8);
+}
+
+TEST(remote_orders) {
+  RemoteCommand c;
+  int alive = 0;
+  const auto parse = [&](const std::string& type, const std::string& data) {
+    return parse_remote("{\"MessageId\":\"x\",\"MessageType\":\"" + type + "\",\"Data\":" + data + "}", &c, &alive);
+  };
+  const std::string id = "0123456789abcdef0123456789abcdef";
+  CHECK(!parse("ForceKeepAlive", "45") && alive == 45);
+  CHECK(!parse("ForceKeepAlive", "0") && !parse("ForceKeepAlive", "\"9\"") && alive == 45);
+  CHECK(parse("Playstate", "{\"Command\":\"Pause\"}") && c.kind == RemoteCommand::kPause);
+  CHECK(parse("Playstate", "{\"Command\":\"Seek\",\"SeekPositionTicks\":1200000000}") && c.kind == RemoteCommand::kSeek && c.ms == 120000);
+  CHECK(parse("Playstate", "{\"Command\":\"Seek\",\"SeekPositionTicks\":-1e300}") && c.ms == 0);
+  CHECK(!parse("Playstate", "{\"Command\":\"Explode\"}") && !parse("Playstate", "[]") && !parse("LibraryChanged", "{}"));
+  CHECK(parse("Play", "{\"PlayCommand\":\"PlayNow\",\"ItemIds\":[\"a\",\"01234567-89AB-cdef-0123-456789abcdef\"],\"StartIndex\":1,"
+                      "\"StartPositionTicks\":50000000,\"AudioStreamIndex\":2,\"SubtitleStreamIndex\":-1}"));
+  CHECK(c.kind == RemoteCommand::kPlay && c.item == id && c.ms == 5000 && c.audio == 2 && c.subtitle == -1);
+  CHECK(parse("Play", "{\"PlayCommand\":\"PlayNow\",\"ItemIds\":[\"" + id + "\"],\"SubtitleStreamIndex\":null}"));
+  CHECK(c.ms == 0 && c.audio == RemoteCommand::kUnsaid && c.subtitle == RemoteCommand::kUnsaid);
+  // Nothing but an identifier may go into an address.
+  CHECK(!parse("Play", "{\"PlayCommand\":\"PlayNow\",\"ItemIds\":[\"../../Users?a=0123456789abcdef0123\"]}"));
+  CHECK(!parse("Play", "{\"PlayCommand\":\"PlayNow\",\"ItemIds\":[\"" + id + "\"],\"StartIndex\":7}"));
+  CHECK(!parse("Play", "{\"PlayCommand\":\"PlayLast\",\"ItemIds\":[\"" + id + "\"]}"));
+  CHECK(parse("GeneralCommand", "{\"Name\":\"DisplayMessage\",\"Arguments\":{\"Header\":\"H\",\"Text\":\"T\",\"TimeoutMs\":\"5000\"}}"));
+  CHECK(c.kind == RemoteCommand::kMessage && c.title == "H" && c.text == "T" && c.ms == 5000);
+  CHECK(!parse("GeneralCommand", "{\"Name\":\"DisplayMessage\",\"Arguments\":{}}"));
+  CHECK(parse("GeneralCommand", "{\"Name\":\"SetSubtitleStreamIndex\",\"Arguments\":{\"Index\":\"-1\"}}") && c.kind == RemoteCommand::kSubtitle && c.subtitle == -1);
+  CHECK(!parse("GeneralCommand", "{\"Name\":\"SetAudioStreamIndex\",\"Arguments\":{\"Index\":\"-1\"}}"));
+  CHECK(!parse("GeneralCommand", "{\"Name\":\"SetAudioStreamIndex\",\"Arguments\":{\"Index\":\"nan\"}}"));
+  CHECK(!parse_remote("", &c, &alive) && !parse_remote("[1", &c, &alive) && !parse_remote("[]", &c, &alive));
 }

@@ -39,6 +39,14 @@ devices of your server.
 | L2 / R2 | | 5 minutes back or forward |
 | START | Settings | |
 
+## From another device
+
+While JellyPS3 is running and signed in, "PlayStation 3" is in the list of devices to play on ("Play on", the cast
+button) of the other Jellyfin applications, and in the server's dashboard. From there: start a film or an episode, pause,
+stop, move, next episode, languages and subtitles, or show a message on the television. There is no volume, and no list
+of films to come: of several films only the first is played, "play next" and "add to queue" do nothing. A reverse proxy in
+front of the server must let WebSockets through; everything else works without.
+
 ## What plays how
 
 | | |
@@ -56,7 +64,7 @@ A conversion needs a server fast enough, and the right to do it for the account.
   They work in the RPCS3 emulator or in tests, which is not proof.
 - Sound is stereo. 5.1 is mixed down.
 - Films and series only: no music, photos, live television or books.
-- No IPv6. No downloads to watch offline. Not controlled from another Jellyfin application.
+- No IPv6. No downloads to watch offline.
 - Servers are found by themselves only on the same network; type the address otherwise.
 - The session is kept **unencrypted** on the console's disk, as the system offers nothing better. Sign out before
   lending or selling the console. The password is never kept.

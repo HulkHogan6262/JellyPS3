@@ -63,6 +63,9 @@ class JellyfinApi {
                   std::string* raw = nullptr);
   static bool parse_items(const std::string& body, std::vector<MediaItem>* out, int* total);
   ApiResult details(const Session& session, const std::string& id, MediaItem* out);
+  // Told to the server for this user. Doing it twice changes nothing.
+  enum Mark { kFavorite, kWatched };
+  ApiResult mark(const Session& session, const std::string& id, Mark what, bool on);
   // JPEG of about that size. Status 404: there is none.
   ApiResult image(const Session& session, const ImageRef& image, int width, int height, std::string* out);
   // Receives a transport stream the console can decode; the server converts only what it must.
@@ -89,6 +92,8 @@ class JellyfinApi {
                    uint32_t position_ms, bool paused, int audio = -1, int subtitle = -1);
   // For HttpClient::start(): the server may have to read the whole film to find them.
   HttpRequest subtitles(const Session& session, const std::string& item, int index) const;
+  // Same: a sheet of small pictures. A JPEG.
+  HttpRequest thumbnails(const Session& session, const std::string& item, int width, int sheet) const;
   // Both for HttpClient::start(). What this console obeys, told before each connection since a server that
   // restarts forgets it; then the connection that brings the orders.
   HttpRequest capabilities(const Session& session) const;

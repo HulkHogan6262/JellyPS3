@@ -255,3 +255,13 @@ Version 0.9.8 (limits on what a server sends, sound decoded frame by frame): rep
 details by item. Picture subtitles were not mentioned, so 41 stays open.
 
 Version 0.9.9, control from another device: reported as working on the HEN console, without details by item.
+
+Favourites, sorting and small pictures were added to 0.9.9 afterwards. The first two were tried on the HEN console
+and nothing wrong was reported, without details by item. The small pictures could not be tried, so 62 and 63 stay open:
+
+60. Triangle then SELECT on a film's page: the heart and the mark appear at once, and in Jellyfin's web page after a refresh. The film
+    is in the "Favourites" row of the home page.
+61. SELECT in a library: each order, then a genre, then "Unwatched only"; back, and in again: still sorted.
+62. A film the server has small pictures for: wait thirty seconds, hold Right. The picture follows the place. In the log,
+    the line "small pictures: decoded" tells how long the console took.
+63. The same film without touching anything for its first minute, then the Video tab: no more pictures dropped than before.

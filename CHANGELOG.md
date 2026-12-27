@@ -5,6 +5,12 @@
 - Control from another device: the console is in the "Play on" list of the other Jellyfin applications and can be
   driven from the dashboard. Start a film or an episode, pause, stop, move, next episode, audio, subtitles, and
   messages shown on the television.
+- Favourites and watched: Triangle and SELECT on the page of a film, an episode or a series. The favourites have
+  their own row on the home page.
+- Libraries can be sorted by name, date added, rating, release date or at random, and show only what is not watched, the
+  favourites, or a genre: SELECT in a library.
+- Small pictures of the film while seeking, when the server has made them ("trickplay" in its settings).
+  Tested on a PC against a real server, not on a console yet.
 
 ## 0.9.8 (2026-12-23), first alpha
 

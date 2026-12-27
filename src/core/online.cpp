@@ -73,6 +73,8 @@ void Online::job_stop(void* self) {
   o->remote_ = nullptr;
   delete o->subtitler_;
   o->subtitler_ = nullptr;
+  delete o->sheeter_;
+  o->sheeter_ = nullptr;
   delete o->reporter_;
   o->reporter_ = nullptr;
   delete o->client_;
@@ -178,9 +180,10 @@ bool Online::play(const std::string& item, ByteQueue* out, uint32_t start_ms, bo
     again_ = again;
     options_ = options;
     new_tracks_ = false;
-    if (!again) new_extras_ = false;
+    if (!again) new_extras_ = new_sheet_ = false;
   }
   position_ms_ = start_ms;
+  if (!again) sheet_wanted_ = -1;
   paused_ = showing_ = again_next_ = false;
   return begin(kActPlay);
 }
@@ -529,6 +532,7 @@ void Online::run_browse(JellyfinApi* api) {
       run_home(api, s);
       return;
     case MediaQuery::kList: page.result = api->items(s, page.query.list, &page.items, &page.total); break;
+    case MediaQuery::kMark: page.result = api->mark(s, page.query.id, page.query.mark, page.query.on); break;
     case MediaQuery::kDetails: page.result = api->details(s, page.query.id, &page.item); break;
     case MediaQuery::kSeries:
       page.result = api->details(s, page.query.id, &page.item);
@@ -575,7 +579,7 @@ std::vector<HomePart> unpack_home(const std::string& owner, const std::string& t
     const size_t end = text.find('\n', at);
     if (end == std::string::npos || sscanf(text.c_str() + at, "%d %u %u", &kind, &name, &body) != 3) break;
     at = end + 1;
-    if (kind < 0 || kind > MediaList::kLatest || name > text.size() - at || body > text.size() - at - name) break;
+    if (kind < 0 || kind > MediaList::kFavorites || name > text.size() - at || body > text.size() - at - name) break;
     HomePart p = {MediaList::Kind(kind), text.substr(at, name), text.substr(at + name, body)};
     parts.push_back(p);
     at += name + body;
@@ -617,6 +621,7 @@ void Online::run_home(JellyfinApi* api, const Session& s) {
   };
   shelf(MediaList(MediaList::kResume, "", "", 0, kShelf), "");
   shelf(MediaList(MediaList::kNextUp, "", "", 0, kShelf), "");
+  shelf(MediaList(MediaList::kFavorites, "", "", 0, 2 * kShelf), "");
   int latest = 0;
   for (const MediaItem& v : views)
     if ((v.collection == "movies" || v.collection == "tvshows" || v.collection.empty()) && latest++ < kMaxLatest)
@@ -698,6 +703,49 @@ void Online::poll_subtitles() {
   new_subtitles_ = true;
 }
 
+bool Online::take_sheet(Sheet* out) {
+  platform::Lock lock(mutex_);
+  if (!new_sheet_) return false;
+  new_sheet_ = false;
+  out->item.swap(sheet_.item);
+  out->jpeg.swap(sheet_.jpeg);
+  out->index = sheet_.index;
+  sheet_ = Sheet();
+  return true;
+}
+
+// One request at a time, never interrupted within a film: what is asked next is often close to it.
+void Online::poll_sheets() {
+  if (sheet_fetch_.running && sheet_fetch_.item != playing_.item) {
+    sheeter_->abandon();
+    sheet_fetch_.running = false;
+  }
+  if (!sheet_fetch_.running) {
+    const int wanted = sheet_wanted_.exchange(-1);
+    if (wanted < 0 || !film_.thumbnails.valid() || film_.id != playing_.item) return;
+    if (!sheeter_) {
+      sheeter_ = new HttpClient;
+      sheeter_->init(std::string(platform::resource_dir()) + "cacert.pem", data_path("config/ca.pem"));
+    }
+    JellyfinApi api(sheeter_, playing_.session.server, device_id_, nullptr);
+    sheeter_->start(api.thumbnails(playing_.session, playing_.item, film_.thumbnails.width, wanted));
+    sheet_fetch_.item = playing_.item;
+    sheet_fetch_.index = wanted;
+    sheet_fetch_.running = true;
+    return;
+  }
+  HttpResponse r;
+  if (!sheeter_->poll(&r)) return;
+  sheet_fetch_.running = false;
+  LOGI("small pictures %d: http %d, status %d, %u KB, %u ms", sheet_fetch_.index, int(r.error), r.status, unsigned(r.body.size() / 1024), unsigned(r.total_ms));
+  if (r.error != kHttpOk || r.status != 200) r.body.clear();
+  platform::Lock lock(mutex_);
+  sheet_.item = sheet_fetch_.item;
+  sheet_.index = sheet_fetch_.index;
+  sheet_.jpeg.swap(r.body);
+  new_sheet_ = true;
+}
+
 JellyfinApi::Choice Online::choose(const PlayOptions& o) {
   PlayTracks t;
   t.film = film_;
@@ -737,6 +785,7 @@ void Online::while_playing() {
   report_if_due();
   if (!cancel_) poll_subtitles();
   if (!cancel_) ask_extras();
+  if (!cancel_) poll_sheets();
   poll_remote();
 }
 
@@ -798,6 +847,7 @@ void Online::job_stopped(void* self) {
   o->playing_ = Playing();
   o->wanted_ = -1;
   o->poll_subtitles();
+  o->poll_sheets();  // nothing is played: abandons what was asked
 }
 
 bool Online::on_stream(void* self, const char* data, size_t size) {

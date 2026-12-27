@@ -47,6 +47,8 @@ class DrawList {
   };
   const std::vector<Image>& images() const { return images_; }
   void image(const uint8_t* pixels, int width, int height, float x, float y, float w, float h, float alpha = 1);
+  // A part of it, in pixels.
+  void image_part(const uint8_t* pixels, int width, int height, int left, int top, int part_w, int part_h, float x, float y, float w, float h);
 
   // What follows is cut to this rectangle, until no_clip().
   void clip(float x0, float y0, float x1, float y1) { clip_[0] = x0, clip_[1] = y0, clip_[2] = x1, clip_[3] = y1; }

@@ -43,6 +43,16 @@ void DrawList::image(const uint8_t* pixels, int width, int height, float x, floa
   if (vertices_.size() > i.vertex) images_.push_back(i);  // else it was cut entirely
 }
 
+void DrawList::image_part(const uint8_t* pixels, int width, int height, int left, int top, int part_w, int part_h, float x, float y,
+                          float w, float h) {
+  if (vertices_.size() >= kMaxQuads * 4) return;
+  const Image i = {vertices_.size(), pixels, width, height};
+  const Color c = {1, 1, 1, 1};
+  // Half a pixel inside, or smoothing would mix in the neighbours.
+  quad(x, y, x + w, y + h, (left + 0.5f) / width, (top + 0.5f) / height, (left + part_w - 0.5f) / width, (top + part_h - 0.5f) / height, c);
+  if (vertices_.size() > i.vertex) images_.push_back(i);
+}
+
 void DrawList::rect(float x, float y, float w, float h, Color c) { gradient_v(x, y, w, h, c, c); }
 
 void DrawList::gradient_v(float x, float y, float w, float h, Color t, Color b) {

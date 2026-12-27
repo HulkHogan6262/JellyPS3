@@ -227,6 +227,11 @@ TEST(draw_list_clip_and_wrap) {
   const Vertex &a = l.vertices()[0], &b = l.vertices()[2];
   CHECK(a.x == 100 && a.y == 150 && a.u == 0.5f && a.v == 0 && b.x == 150 && b.y == 200 && b.u == 1 && b.v == 0.5f);
   l.no_clip();
+  l.clear();
+  l.image_part(pixel, 100, 50, 20, 10, 10, 10, 0, 0, 30, 30);
+  CHECK(l.images().size() == 1 && fabsf(l.vertices()[0].u - 0.205f) < 1e-6f && fabsf(l.vertices()[2].v - 0.39f) < 1e-6f);
+  l.clear();
+  l.image(pixel, 1, 1, 50, 150, 50, 50);
   l.gradient_v(0, 0, 10, 10, rgb(0), rgb(0xFFFFFF));
   l.clip(0, 5, 10, 10);
   l.gradient_v(0, 0, 10, 10, rgb(0), rgb(0xFFFFFF));

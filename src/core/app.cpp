@@ -76,6 +76,7 @@ void App::start(const DisplayInfo& display) {
   if (!images_.start(display.image_memory, &cache_, data_path("cache/posters/"),
                      data_path("cache/index/posters.idx"), cache_limit(), &online_))
     LOGE("cannot start the image thread");
+  if (display.sheet_memory && !sheets_.start(display.sheet_memory)) LOGE("cannot start the thread of the small pictures");
   net_ = online_.state();
   if (!net_.signed_in) setup_.start(net_.server.empty());
   started_ = true;
@@ -93,6 +94,7 @@ void App::stop() {
   images_.cancel();
   online_.stop();  // releases the image thread if it waits for the network
   images_.stop();
+  sheets_.stop();
   io_.stop();
   log_flush();
 }
@@ -910,6 +912,27 @@ const uint64_t kGiveUpUs = 5 * 60 * 1000000ull;
 bool answered(const ApiResult& r) { return r.error != kApiHttp && !r.ok() && r.status < 502; }
 }  // namespace
 
+// The sheet of the place on screen, or being chosen. Asked for a while after the start, not at the first press on
+// a direction: it takes the console seconds to have it ready.
+void App::update_sheets() {
+  Sheet got;
+  if (online_.take_sheet(&got) && got.item == film_.id) {
+    film_.sheet_asked = false;
+    if (got.jpeg.empty()) film_.sheet_errors++, film_.sheet_retry = now_ + 10000000;
+    else sheets_.give(got.item, got.index, &got.jpeg);
+  }
+  if (sheets_.failed()) film_.sheet_errors++, film_.sheet_retry = now_ + 10000000;
+  const Thumbnails& s = film_.tracks.film.thumbnails;
+  if (!sheets_.available() || !s.valid() || film_.over || film_.sheet_asked || film_.sheet_errors >= 3 || now_ < film_.sheet_retry || sheets_.busy()) return;
+  // The film fills its reserve first: a sheet is a megabyte or two on the same connection.
+  const uint32_t played = film_.position_ms - std::min(film_.position_ms, film_.start_ms);
+  if (!film_.seeking && (!player_.active() || played < 6000 || (played < 20000 && stream_.size() < 3 * 1024 * 1024))) return;
+  const int sheet = s.at(film_.seeking ? film_.target_ms : film_.position_ms) / s.per_sheet();
+  if (sheets_.has(film_.id, sheet)) return;
+  film_.sheet_asked = true;
+  online_.want_sheet(sheet);
+}
+
 void App::update_film(uint32_t hit, uint32_t nav) {
   if (online_.take_tracks(&film_.tracks)) {
     film_.have_tracks = true;
@@ -952,6 +975,7 @@ void App::update_film(uint32_t hit, uint32_t nav) {
     film_.skipped.assign(film_.segments.size(), false);
     film_.next = extras.next;
   }
+  update_sheets();
   if (film_.over && net_.signed_in) {
     if (hit & kCircle) leave_film();
     else if (hit & (kCross | kSquare)) start_next(false);
@@ -1056,6 +1080,8 @@ bool App::video_frame(FrameQueue::Frame* out) {
 void App::draw(DrawList* l) {
   l->clear();
   images_.begin_frame();
+  sheets_.begin_frame();
+  thumbnail_ = false;
   draw_all(l);
   if (now_ < note_.until) draw_note(l);
   images_.end_frame();
@@ -1098,32 +1124,10 @@ void App::draw_subtitles(DrawList* l, float bottom) {
 }
 
 void App::draw_tracks(DrawList* l) {
-  const std::vector<TrackRow> rows = track_rows();
-  const float w = 620, x = kLayoutW - w, step = 44, top = kMarginY + 10, room = kHintY - 20 - top;
-  l->rect(x, 0, w, kLayoutH, rgb(0x0B0A14, 0.92f));
-  // The chosen row stays in the middle of a long list.
-  const float all = rows.size() * step;
-  const float scroll = std::max(0.0f, std::min(film_.row * step - room / 2, all - room));
-  l->clip(x, top, kLayoutW, top + room);
-  for (size_t i = 0; i < rows.size(); i++) {
-    const TrackRow& r = rows[i];
-    const float y = top + i * step - scroll;
-    if (y + step < top || y > top + room) continue;
-    if (r.kind == TrackRow::kTitle) {
-      l->text(kFontSmall, x + 28, y + 12, r.text, kViolet);
-      continue;
-    }
-    if (int(i) == film_.row) l->round_rect(x + 16, y + 1, w - 16 - kMarginX + 24, step - 4, 9, kAccent);
-    if (r.chosen) l->disc(x + 40, y + step / 2 - 1, 6, kGood);
-    l->text(kFontBody, x + 60, y + 3, l->fit(kFontBody, r.text, w - 60 - kMarginX), r.chosen || int(i) == film_.row ? kText : kMuted);
-  }
-  l->no_clip();
-  float at = x + 28;
+  std::vector<PanelRow> rows;
+  for (const TrackRow& r : track_rows()) rows.push_back({r.text, r.kind == TrackRow::kTitle, r.chosen});
   const Hint hints[] = {{t(kStrBtnCross), t(kStrHintChoose), true}, {t(kStrBtnCircle), t(kStrHintBack), true}};
-  for (const Hint& h : hints) {
-    at += l->text(kFontSmall, at, kHintY + 2, h.key, kText) + 10;
-    at += l->text(kFontSmall, at, kHintY + 2, h.what, kMuted) + 30;
-  }
+  draw_panel(l, rows, film_.row, hints, 2);
 }
 
 void App::draw_offers(DrawList* l, bool bar) {
@@ -1164,6 +1168,23 @@ void App::draw_offers(DrawList* l, bool bar) {
   button(right, bar ? 460 : 610, kStrBtnSquare, t(names[film_.segments[film_.segment].type]));
 }
 
+void App::draw_thumbnail(DrawList* l, float middle) {
+  const Thumbnails& s = film_.tracks.film.thumbnails;
+  if (!s.valid()) return;
+  const int i = s.at(film_.target_ms), cell = i % s.per_sheet(), left = cell % s.columns * s.width, top = cell / s.columns * s.height;
+  Sheets::Picture p;
+  if (!sheets_.get(film_.id, i / s.per_sheet(), &p) || left + s.width > p.width || top + s.height > p.height) return;
+  thumbnail_ = true;
+  const float k = std::min(320.0f / s.width, 180.0f / s.height), w = s.width * k, h = s.height * k, y = 508 - h;
+  const float x = std::max(kMarginX, std::min(middle - w / 2, kLayoutW - kMarginX - w));
+  l->round_rect(x - 4, y - 4, w + 8, h + 8, 8, kText);
+  l->image_part(p.pixels, p.stride, p.height, left, top, s.width, s.height, x, y, w, h);
+  const std::string time = clock_text(film_.target_ms / 1000);
+  const float tw = l->text_width(kFontSmall, time) + 20;
+  l->round_rect(x + (w - tw) / 2, y + h - 36, tw, 30, 8, rgb(0x0B0A14, 0.8f));
+  l->text(kFontSmall, x + w / 2, y + h - 35, time, kText, kAlignCenter);
+}
+
 void App::draw_film(DrawList* l) {
   const bool loading = want_play_ || player_.waiting(), paused = player_.active() && player_.paused();
   const bool bar = loading || paused || film_.seeking || now_ < film_.shown_until;
@@ -1183,7 +1204,7 @@ void App::draw_film(DrawList* l) {
   const std::string state = film_.seeking ? "" : loading ? t(film_.lost ? kStrPlayLost : kStrPlayWait) : film_.fetching ? t(kStrTracksLoading) : "";
   l->text(kFontTitle, kMarginX, 530, l->fit(kFontTitle, film_.name, w - (state.empty() ? 0 : l->text_width(kFontBody, state) + 30)), kText);
   if (!state.empty()) l->text(kFontBody, kLayoutW - kMarginX, 538, state, kMuted, kAlignRight);
-  if (paused) {
+  if (paused && !film_.seeking) {
     l->round_rect(kLayoutW / 2 - 46, 300, 32, 110, 8, rgb(0xF4F2FF, 0.9f));
     l->round_rect(kLayoutW / 2 + 14, 300, 32, 110, 8, rgb(0xF4F2FF, 0.9f));
   }
@@ -1193,6 +1214,7 @@ void App::draw_film(DrawList* l) {
     const float done = w * std::min(1.0f, float(at) / film_.length_ms);
     if (done > 8) l->round_rect(kMarginX, y, done, 8, 4, kViolet);
     l->disc(kMarginX + done, y + 4, film_.seeking ? 13 : 9, kText);
+    if (film_.seeking && !film_.offering) draw_thumbnail(l, kMarginX + done);
   }
   l->text(kFontBody, kMarginX, y + 14, clock_text(at / 1000), film_.seeking ? kText : kMuted);
   if (film_.length_ms) l->text(kFontBody, kLayoutW - kMarginX, y + 14, clock_text(film_.length_ms / 1000), kMuted, kAlignRight);

@@ -164,6 +164,8 @@ try:
     script = """set -e
         nfo() { printf '<?xml version="1.0" encoding="utf-8"?><movie><title>%s</title><year>2001</year><plot>%s</plot><genre>Drame</genre></movie>' "$2" "$3" > "$1"; }
         nfo "/media/films/Convert (2001)/Convert (2001).nfo" "Convert (2001)" "Résumé du film."
+        printf '<movie><title>Short (2001)</title><year>1990</year><premiered>1990-05-01</premiered><rating>8.5</rating><genre>Comédie</genre></movie>' > "/media/films/Short (2001)/Short (2001).nfo"
+        printf '<movie><title>Direct (2001)</title><year>2001</year><rating>4.5</rating><genre>Drame</genre></movie>' > "/media/films/Direct (2001)/Direct (2001).nfo"
         /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i "mandelbrot=s=1280x720" -frames:v 1 "/media/films/Direct (2001)/backdrop.jpg"
         poster() { /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i "gradients=s=600x900:c0=$2:c1=$3:x0=0:y0=0:x1=600:y1=900:n=2" -frames:v 1 "$1/poster.jpg"; }
         short="/media/films/Short (2001)/Short (2001).mkv"
@@ -195,7 +197,7 @@ deuxième ligne" > /tmp/fr.srt
     expected = len(films) + 4 + max(0, more - 9)
     for name, kind, path in (("Films", "movies", "/media/films"), ("Series", "tvshows", "/media/shows")):
         call("POST", f"/Library/VirtualFolders?name={name}&collectionType={kind}&refreshLibrary=true&paths={path}",
-         {"LibraryOptions": {"EnableInternetProviders": False, "PathInfos": [{"Path": path}],
+         {"LibraryOptions": {"EnableInternetProviders": False, "EnableTrickplayImageExtraction": kind == "movies", "PathInfos": [{"Path": path}],
                              # Or it finds real films with similar names on the Internet.
                              "TypeOptions": [{"Type": t, "MetadataFetchers": [], "ImageFetchers": []}
                                              for t in ("Movie", "Series", "Season", "Episode")]}}, admin)
@@ -208,6 +210,20 @@ deuxième ligne" > /tmp/fr.srt
         time.sleep(0.5)
     else:
         sys.exit(f"the films were not found: {json.dumps(found)}\n" + podman("logs", "--tail", "60", box))
+
+    # The small pictures shown while seeking, 10 s apart; the server makes them in a task of its own.
+    settings = call("GET", "/System/Configuration", token=admin)
+    settings["TrickplayOptions"].update(EnableKeyFrameOnlyExtraction=True, ProcessThreads=4, ProcessPriority="Normal")
+    call("POST", "/System/Configuration", settings, admin)
+    task = next(t["Id"] for t in call("GET", "/ScheduledTasks", token=admin) if "Trickplay" in t["Key"])
+    call("POST", f"/ScheduledTasks/Running/{task}", token=admin)
+    long = next(f["Id"] for f in found if f["Name"].startswith("Long"))
+    for _ in range(120):
+        if call("GET", f"/Items/{long}", token=admin).get("Trickplay"):
+            break
+        time.sleep(0.5)
+    else:
+        sys.exit("the server made no small pictures")
 
     (data / "tmp").mkdir(parents=True, exist_ok=True)
     (data / "tmp/api-test.cfg").write_text(base)

@@ -204,6 +204,9 @@ void App::set_language(Language lang) {
 void App::update(const PadState& pad, uint64_t now) {
   input_.update(pad, now);
   now_ = now;
+  online_.listen();
+  RemoteCommand order;
+  while (online_.take_command(&order)) obey(order);
   if (watching_) {
     net_ = online_.state();
     update_film(input_.pressed(), input_.navigated());
@@ -644,6 +647,84 @@ void App::start_film() {
   watching_ = want_play_ = true;
 }
 
+void App::obey(const RemoteCommand& c) {
+  if (c.kind == RemoteCommand::kMessage) {
+    note_.title = c.title;
+    note_.text = c.text;
+    note_.until = now_ + (c.ms ? std::min(std::max(c.ms, 3000u), 60000u) : 8000u) * 1000ull;
+    return;
+  }
+  const OnlineState net = online_.state();
+  if (!net.signed_in) return;
+  in_a_row_ = 0;  // someone is there
+  if (c.kind != RemoteCommand::kPlay) {
+    if (watching_) obey_film(c);
+    return;
+  }
+  if (!display_.picture_memory) return;
+  if (watching_) leave_film();
+  else end_playback();
+  settings_ = false;
+  browser_.play_remote(c.item, c.ms / 1000);
+  start_film();
+  if (c.audio >= 0) film_.options.audio = c.audio;
+  if (c.subtitle >= -1) film_.options.subtitle = c.subtitle;
+  if (net.activity != kActNone) online_.cancel();  // update_film() starts it as soon as the network is free
+}
+
+void App::obey_film(const RemoteCommand& c) {
+  if (c.kind == RemoteCommand::kStop) {
+    leave_film();
+    return;
+  }
+  if (c.kind == RemoteCommand::kNext) {
+    if (!film_.next.id.empty()) start_next(false);
+    return;
+  }
+  if (film_.over) return;
+  film_.shown_until = now_ + kBarUs;
+  const bool paused = player_.active() && player_.paused();
+  switch (c.kind) {
+    case RemoteCommand::kPause:
+    case RemoteCommand::kResume:
+    case RemoteCommand::kPauseOrResume: {
+      const bool to = c.kind == RemoteCommand::kPauseOrResume ? !paused : c.kind == RemoteCommand::kPause;
+      if (player_.active() && to != paused) player_.pause(to, now_);
+      break;
+    }
+    case RemoteCommand::kBack: move(-10); break;
+    case RemoteCommand::kForward: move(10); break;
+    case RemoteCommand::kRestart:
+    case RemoteCommand::kSeek:
+      if (!film_.length_ms) break;
+      film_.target_ms = c.kind == RemoteCommand::kSeek ? std::min(c.ms, film_.length_ms > 5000 ? film_.length_ms - 5000 : 0) : 0;
+      film_.seeking = true;
+      film_.seek_at = now_ + kSeekDelayUs / 2;  // a finger on a bar sends many
+      break;
+    case RemoteCommand::kAudio:
+    case RemoteCommand::kSubtitle: {
+      const bool audio = c.kind == RemoteCommand::kAudio;
+      for (const TrackRow& r : track_rows())
+        if (r.kind == (audio ? TrackRow::kAudio : TrackRow::kSubtitle) && r.value == (audio ? c.audio : c.subtitle) && !r.chosen) {
+          choose_track(r);
+          break;
+        }
+      break;
+    }
+    default: break;
+  }
+}
+
+// Presses add up, and the film moves once they stop.
+void App::move(int seconds) {
+  if (!film_.length_ms) return;
+  const int64_t from = film_.seeking ? film_.target_ms : film_.position_ms;
+  const int64_t last = film_.length_ms > 5000 ? film_.length_ms - 5000 : 0;
+  film_.target_ms = uint32_t(std::max<int64_t>(0, std::min(from + seconds * 1000, last)));
+  film_.seeking = true;
+  film_.seek_at = now_ + kSeekDelayUs;
+}
+
 void App::leave_film() {
   if (!watching_) return;
   if (!film_.over) stop_film();
@@ -832,6 +913,11 @@ bool answered(const ApiResult& r) { return r.error != kApiHttp && !r.ok() && r.s
 void App::update_film(uint32_t hit, uint32_t nav) {
   if (online_.take_tracks(&film_.tracks)) {
     film_.have_tracks = true;
+    if (!film_.length_ms && film_.tracks.film.id == film_.id) {  // chosen by another device
+      browser_.play_known(film_.tracks.film);
+      film_.name = browser_.play_name();
+      film_.length_ms = browser_.play_length() * 1000;
+    }
     film_.options.audio = film_.tracks.audio >= 0 ? film_.tracks.audio : int(PlayOptions::kServer);
     film_.options.subtitle = film_.tracks.subtitle;
     const Track* s = film_.tracks.find_subtitle(film_.tracks.subtitle);
@@ -894,15 +980,8 @@ void App::update_film(uint32_t hit, uint32_t nav) {
   if ((hit & kTriangle) && film_.have_tracks) open_tracks();
 
   static const struct { uint32_t button; int seconds; } moves[] = {{kLeft, -10}, {kRight, 10}, {kL1, -60}, {kR1, 60}, {kL2, -300}, {kR2, 300}};
-  for (const auto& m : moves) {
-    if (!(nav & m.button) || !film_.length_ms) continue;
-    // Presses add up, and the film moves once they stop.
-    const int64_t from = film_.seeking ? film_.target_ms : film_.position_ms;
-    const int64_t last = film_.length_ms > 5000 ? film_.length_ms - 5000 : 0;
-    film_.target_ms = uint32_t(std::max<int64_t>(0, std::min(from + m.seconds * 1000, last)));
-    film_.seeking = true;
-    film_.seek_at = now_ + kSeekDelayUs;
-  }
+  for (const auto& m : moves)
+    if (nav & m.button) move(m.seconds);
   if (film_.seeking && (now_ >= film_.seek_at || (hit & (kCross | kStart)))) {
     play_from(film_.target_ms);
     film_.shown_until = now_ + kBarUs;
@@ -978,7 +1057,17 @@ void App::draw(DrawList* l) {
   l->clear();
   images_.begin_frame();
   draw_all(l);
+  if (now_ < note_.until) draw_note(l);
   images_.end_frame();
+}
+
+void App::draw_note(DrawList* l) {
+  const float w = 760, x = (kLayoutW - w) / 2, y = 28, pad = 24, line = l->line_height(kFontBody);
+  const std::vector<std::string> lines = l->wrap(kFontBody, note_.text, w - 2 * pad, 5);
+  const float head = note_.title.empty() ? 0 : 32;
+  l->round_rect(x, y, w, 2 * 16 + head + line * lines.size(), 14, rgb(0x0B0A14, 0.94f));
+  if (head) l->text(kFontSmall, x + pad, y + 14, l->fit(kFontSmall, note_.title, w - 2 * pad), kViolet);
+  for (size_t i = 0; i < lines.size(); i++) l->text(kFontBody, x + pad, y + 14 + head + i * line, lines[i], kText);
 }
 
 void App::draw_subtitles(DrawList* l, float bottom) {

@@ -253,3 +253,5 @@ about the speed of a console's decoder:
 
 Version 0.9.8 (limits on what a server sends, sound decoded frame by frame): reported as good on the HEN console, without
 details by item. Picture subtitles were not mentioned, so 41 stays open.
+
+Version 0.9.9, control from another device: reported as working on the HEN console, without details by item.

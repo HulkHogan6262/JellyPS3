@@ -24,6 +24,9 @@ class Browser {
   uint32_t play_start() const { return play_start_; }    // seconds
   uint32_t play_length() const { return play_length_; }  // 0: unknown
   void play_next(const MediaItem& item);  // after the one that was playing
+  // Another device chose it. Only known by its identifier, until the server's answer.
+  void play_remote(const std::string& id, uint32_t start);
+  void play_known(const MediaItem& item);
   // The playback stopped there: shown at once, then asked again to the server.
   void watched(uint32_t position);
 

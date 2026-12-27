@@ -7,6 +7,8 @@ Creates throwaway certificates (one valid, others wrong in one way each) with th
 openssl command, and tells the program the ports through DATA_DIR/tmp/net-test.cfg.
 With JELLYPS3_APP=1 it also prepares the application: server address and authority.
 """
+import base64
+import hashlib
 import http.server
 import os
 import pathlib
@@ -67,8 +69,42 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(b"", 307, [("Location", f"https://good.test:{self.ports['other']}/echo")])
         self.answer(self.command.encode() + b" " + self.headers.get("Content-Type", "").encode() + b" " + body)
 
+    def frame(self, first, data):
+        size = bytes([len(data)]) if len(data) < 126 else b"\x7e" + struct.pack(">H", len(data)) if len(data) < 65536 else b"\x7f" + struct.pack(">Q", len(data))
+        self.wfile.write(bytes([first]) + size + data)
+        self.wfile.flush()
+
+    def heard(self):
+        first, size = self.rfile.read(2)
+        if not size & 128 or size & 127 > 125:
+            return 0, b"not masked, or longer than the test expects"
+        mask, data = self.rfile.read(4), self.rfile.read(size & 127)
+        return first, bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+    def websocket(self):
+        accept = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
+        self.send_response(101)
+        for k, v in (("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Accept", accept.decode())):
+            self.send_header(k, v)
+        self.end_headers()
+        self.frame(0x81, self.headers.get("Authorization", "none").encode())
+        self.frame(0x01, b"in ")  # one message in three pieces, with a ping between them
+        self.frame(0x89, b"are you there")
+        self.frame(0x00, b"three ")
+        self.frame(0x80, b"pieces")
+        self.frame(0x81, b"x" * 300000)  # too long: skipped
+        self.frame(0x82, b"not text")
+        self.frame(0x81, b"y" * 200000)
+        for _ in range(2):  # the pong, and what the client says
+            first, data = self.heard()
+            self.frame(0x81, b"%02x " % first + data)
+        self.frame(0x88, b"\x03\xe8")
+        self.close_connection = True
+
     def do_GET(self):
         p, port = self.path, self.ports
+        if p == "/socket" and self.headers.get("Upgrade") == "websocket":
+            return self.websocket()
         if p == "/hello":
             self.answer(b"hello", headers=[("Content-Type", "text/plain")])
         elif p == "/System/Info/Public":  # what a Jellyfin server says to anyone

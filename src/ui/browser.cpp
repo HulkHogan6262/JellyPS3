@@ -129,6 +129,20 @@ void Browser::play_next(const MediaItem& item) {
   play(item, false);
 }
 
+void Browser::play_remote(const std::string& id, uint32_t start) {
+  play_id_ = id;
+  play_name_.clear();
+  play_start_ = start;
+  play_length_ = 0;
+}
+
+void Browser::play_known(const MediaItem& item) {
+  if (item.id != play_id_) return;
+  const uint32_t start = play_start_;
+  play(item, true);
+  play_start_ = start;
+}
+
 void Browser::watched(uint32_t position) {
   const auto update = [&](MediaItem* i) {
     if (i->id != play_id_ || !play_length_) return;

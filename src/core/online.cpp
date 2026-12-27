@@ -69,6 +69,8 @@ void Online::job_start(void* self) {
 void Online::job_stop(void* self) {
   Online* o = static_cast<Online*>(self);
   if (!o->client_) return;
+  delete o->remote_;
+  o->remote_ = nullptr;
   delete o->subtitler_;
   o->subtitler_ = nullptr;
   delete o->reporter_;
@@ -97,6 +99,47 @@ bool Online::begin(Activity what) {
 }
 
 void Online::cancel() { cancel_ = true; }
+
+void Online::listen() {
+  const uint64_t now = platform::time_us();
+  if (listening_ || now - listen_us_ < 10000) return;
+  listen_us_ = now;
+  listening_ = true;
+  if (!queue_.push(job_listen, this)) listening_ = false;
+}
+
+void Online::job_listen(void* self) {
+  Online* o = static_cast<Online*>(self);
+  if (o->client_ && !o->stopping_) o->poll_remote();
+  o->listening_ = false;
+}
+
+void Online::poll_remote() {
+  if (remote_ && !remote_->due()) return;
+  Session s;
+  {
+    platform::Lock lock(mutex_);
+    s = session_;
+  }
+  if (!remote_) {
+    if (!s.valid()) return;
+    remote_ = new RemoteLink(device_id_);
+  }
+  std::vector<RemoteCommand> orders;
+  remote_->poll(s, &orders);
+  if (orders.empty()) return;
+  platform::Lock lock(mutex_);
+  for (const RemoteCommand& c : orders)
+    if (commands_.size() < 32) commands_.push_back(c);
+}
+
+bool Online::take_command(RemoteCommand* out) {
+  platform::Lock lock(mutex_);
+  if (commands_.empty()) return false;
+  *out = commands_.front();
+  commands_.erase(commands_.begin());
+  return true;
+}
 bool Online::check() { return begin(kActCheck); }
 bool Online::quick_connect() { return begin(kActQuickConnect); }
 bool Online::sign_out() { return begin(kActSignOut); }
@@ -234,6 +277,7 @@ bool Online::set_server(const std::string& url) {
   const int ca = state_.ca_count;
   const bool extra = state_.extra_ca;
   pages_.clear();
+  commands_.clear();
   state_ = OnlineState();
   state_.ca_count = ca;
   state_.extra_ca = extra;
@@ -329,6 +373,7 @@ void Online::job_run(void* self) {
         o->state_.signed_in = o->state_.verified = o->state_.measured = false;
         o->state_.user_name.clear();
         o->pages_.clear();
+        o->commands_.clear();
       }
       o->finish(ApiResult());
       break;
@@ -655,6 +700,7 @@ void Online::poll_subtitles() {
 
 JellyfinApi::Choice Online::choose(const PlayOptions& o) {
   PlayTracks t;
+  t.film = film_;
   t.audios = film_.audios;
   t.subtitles = film_.subtitles;
   t.direct = film_.direct && film_.rate <= o.max_rate;
@@ -691,6 +737,7 @@ void Online::while_playing() {
   report_if_due();
   if (!cancel_) poll_subtitles();
   if (!cancel_) ask_extras();
+  poll_remote();
 }
 
 void Online::run_play(JellyfinApi* api) {

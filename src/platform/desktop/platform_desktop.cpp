@@ -196,4 +196,36 @@ void Thread::join() {
 #include "player/video_decoder.h"
 #include "player/audio_output.h"
 AudioOutput* AudioOutput::create() { return nullptr; }
-VideoDecoder* VideoDecoder::create() { return nullptr; }  // playback is only for the console
+// Playback is only for the console. A test may ask for grey pictures instead, at the right times, to try what
+// goes around them; it proves nothing about decoding.
+bool g_blank_video = false;
+
+namespace {
+class BlankDecoder : public VideoDecoder {
+ public:
+  uint32_t open(int, VideoOutput* output) override {
+    output_ = output;
+    return 0;
+  }
+  uint32_t decode(const uint8_t*, size_t, uint64_t pts) override {
+    VideoPicture p;
+    p.width = 640;
+    p.height = 360;
+    p.pts = pts;
+    const size_t size = p.width * p.height * 3 / 2;
+    if (void* to = output_->picture_buffer(p, size)) {
+      memset(to, 128, size);
+      output_->picture_done(p, to);
+    }
+    return 0;
+  }
+  uint32_t flush() override { return 0; }
+  void close() override {}
+  uint32_t memory() const override { return 0; }
+
+ private:
+  VideoOutput* output_ = nullptr;
+};
+}  // namespace
+
+VideoDecoder* VideoDecoder::create() { return g_blank_video ? new BlankDecoder : nullptr; }

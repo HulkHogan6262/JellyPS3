@@ -296,3 +296,53 @@ TEST(net_stall) {
   CHECK(r.error == kHttpTimeout && got == 7);
   CHECK(took > 2400000 && took < 4500000);
 }
+
+namespace {
+HttpResponse connect(HttpClient* c, const std::string& u, bool allow_http = false) {
+  HttpRequest q;
+  q.url = u;
+  q.socket = true;
+  q.allow_http = allow_http;
+  q.timeout_ms = 8000;
+  q.headers.push_back(std::make_pair("Authorization", "SECRET"));
+  HttpResponse r;
+  c->start(q);
+  for (int i = 0; i < 1000 && !c->poll(&r); i++) platform::sleep_us(10000);
+  return r;
+}
+}  // namespace
+
+TEST(net_websocket) {
+  HttpClient* c = make_client("tmp/net-ca.pem", "tmp/none.pem");
+  for (int plain = 0; plain < 2; plain++) {
+    CHECK(connect(c, plain ? url("http", "/socket", "http") : url("tls13", "/socket"), plain != 0).error == kHttpOk);
+    std::vector<std::string> got;
+    std::string m;
+    HttpClient::SocketEvent e = HttpClient::kSocketNothing;
+    for (int i = 0; i < 1000 && e != HttpClient::kSocketClosed; i++) {
+      e = c->socket_receive(&m);
+      if (e == HttpClient::kSocketNothing) platform::sleep_us(10000);
+      if (e != HttpClient::kSocketMessage) continue;
+      got.push_back(m);
+      if (got.size() == 3) CHECK(c->socket_send("hello"));
+    }
+    CHECK(e == HttpClient::kSocketClosed && got.size() == 5);
+    if (got.size() != 5) continue;
+    CHECK(got[0] == "SECRET" && got[1] == "in three pieces" && got[2] == std::string(200000, 'y'));
+    CHECK(got[3] == "8a are you there" && got[4] == "81 hello");
+    CHECK(!c->socket_send("too late") && c->socket_receive(&m) == HttpClient::kSocketClosed);
+  }
+  // The rules are those of any request.
+  const char* bad[] = {"wronghost", "expired", "untrusted"};
+  for (const char* b : bad) CHECK(connect(c, url(b, "/socket")).error == kHttpCertificate);
+  CHECK(connect(c, url("http", "/socket", "http")).error == kHttpInsecure);
+  CHECK(connect(c, url("tls10", "/socket")).error == kHttpTls);
+  CHECK(connect(c, url("closed", "/socket")).error == kHttpConnect);
+  CHECK(connect(c, url("good", "/hello")).error != kHttpOk && connect(c, url("good", "/redirect-host")).error != kHttpOk);
+  // The same client goes on with ordinary requests, even after a connection that was left open.
+  CHECK(connect(c, url("good", "/socket")).error == kHttpOk);
+  c->abandon();
+  CHECK(get(url("good", "/hello"), *c).body == "hello");
+  CHECK(connect(c, url("good", "/socket")).error == kHttpOk);
+  delete c;
+}

@@ -4,6 +4,8 @@
 #include <cstring>
 #include <functional>
 
+#include <cJSON.h>
+
 #include "../test.h"
 #include "core/app.h"
 #include "core/online.h"
@@ -14,6 +16,7 @@
 #include "player/player.h"
 #include "player/ts_demux.h"
 #include "utils/file.h"
+#include "utils/json.h"
 #include "utils/text.h"
 #ifdef __PPU__
 #include <malloc.h>
@@ -1107,5 +1110,161 @@ TEST(api_binge) {
   }
   CHECK(d.inside);
   close_http();
+#endif
+}
+
+#ifndef __PPU__
+extern bool g_blank_video;
+#endif
+
+// Another device gives orders through the server, as the dashboard and "Play on" do. With the
+// other account: the tracks and the episode seen here would be remembered for the tests that follow.
+TEST(api_remote_control) {
+  close_http();
+  std::string text;
+  unsigned port = 0, control = 0;
+  CHECK(read_file(data_path("tmp/api-relay.cfg"), &text, 64) && sscanf(text.c_str(), "%u %u", &port, &control) == 2);
+  FontAtlas atlas;
+  CHECK(build_atlas(&atlas));
+  std::string memory(FrameQueue::kMaxFrames * FrameQueue::kFrameSize, 0);
+  std::vector<uint8_t> images(ImageLoader::memory_size());
+#ifndef __PPU__
+  g_blank_video = true;
+#endif
+  remove(data_path("config/settings.cfg").c_str());
+  remove(data_path("config/session.cfg").c_str());
+  {
+    Driver d(atlas);
+    d.real_time = true;
+    App& app = d.app;
+    DisplayInfo display;
+    display.image_memory = images.data();
+    display.picture_memory = &memory[0];
+    display.picture_memory_size = memory.size();
+    app.start(display);
+    const auto until = [&](uint32_t seconds, const std::function<bool()>& what) {
+      const uint64_t limit = platform::time_us() + seconds * 1000000ull;
+      while (platform::time_us() < limit) {
+        if (what()) return true;
+        d.frame(0);
+        FrameQueue::Frame f;
+        if (app.watching()) app.video_frame(&f);
+      }
+      return false;
+    };
+    CHECK(until(10, [&]() { return app.set_server(format("http://127.0.0.1:%u", port)); }));
+    CHECK(until(10, [&]() { return app.online().sign_in("nopass", ""); }));
+    CHECK(until(10, [&]() { return app.setup().step() == Setup::kReady; }));
+    d.press(kCross);
+    CHECK(d.arrive(MediaQuery::kHome, 1));
+
+    // The phone has its own connection, on this thread: the application waits between two of its own requests
+    // only by chance on the console, where mbedTLS must not be used from two threads. Plain HTTP does not use it.
+    HttpClient phone_http;
+    CHECK(phone_http.init(std::string(platform::resource_dir()) + "cacert.pem", ""));
+    JellyfinApi phone(&phone_http, server(), "feedfeedfeedfeedfeedfeedfeedfeed", nullptr);
+    Session s;
+    CHECK(phone.sign_in("nopass", "", &s).ok());
+    const auto ask = [&](const std::string& path, const std::string& body, bool post) {
+      HttpRequest q;
+      q.url = server() + path;
+      q.method = post ? "POST" : "GET";
+      q.body = body;
+      q.content_type = "application/json";
+      q.allow_http = true;
+      q.headers.push_back(std::make_pair("Authorization", "MediaBrowser Client=\"phone\", Device=\"phone\", "
+                                         "DeviceId=\"feedfeedfeedfeedfeedfeedfeedfeed\", Version=\"1\", Token=\"" + s.token + "\""));
+      HttpResponse r;
+      phone_http.perform(q, &r);
+      if (r.status < 200 || r.status > 299) printf("  %s: %d %s\n", path.c_str(), r.status, r.body.c_str());
+      return r;
+    };
+    // What a phone lists as devices to play on.
+    std::string id;
+    const auto find = [&]() {
+      cJSON* root = parse_json(ask("/Sessions?controllableByUserId=" + s.user_id, "", false).body);
+      id.clear();
+      for (const cJSON* i = root ? root->child : nullptr; i; i = i->next)
+        if (json_text(cJSON_GetObjectItemCaseSensitive(i, "Client")) == "JellyPS3" && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(i, "SupportsRemoteControl")))
+          id = json_text(cJSON_GetObjectItemCaseSensitive(i, "Id"));
+      cJSON_Delete(root);
+      return !id.empty();
+    };
+    CHECK(until(15, find));
+    CHECK(ask("/Sessions/" + id + "/Message", "{\"Header\":\"Admin\",\"Text\":\"R\xC3\xA9veil\",\"TimeoutMs\":4000}", true).status == 204);
+    CHECK(until(5, [&]() { return app.note() == "R\xC3\xA9veil"; }));
+
+    std::vector<MediaItem> v;
+    int total = 0;
+    CHECK(phone.items(s, MediaList(MediaList::kSearch, "", "Long"), &v, &total).ok() && v.size() == 1);
+    if (v.size() != 1) return;
+    const std::string session = "/Sessions/" + id;
+    const auto order = [&](const std::string& what) { CHECK(ask(session + what, "", true).status == 204); };
+    const auto playing = [&]() { return app.watching() && app.player().active() && app.player().shown() > 10; };
+    const auto near = [&](uint32_t s) { return playing() && app.film_position() + 2000 >= s * 1000 && app.film_position() < (s + 15) * 1000; };
+    app.show(App::kTabSystem);  // wherever the user is
+    order("/Playing?playCommand=PlayNow&itemIds=" + v[0].id + "&startPositionTicks=600000000");
+    CHECK(until(30, [&]() { return near(60); }));
+    CHECK(!app.in_settings() && app.film_id() == v[0].id && app.film_name() == v[0].name);
+    order("/Playing/Pause");
+    CHECK(until(5, [&]() { return app.player().paused(); }));
+    // The dashboard sees it.
+    CHECK(until(8, [&]() { return ask("/Sessions?controllableByUserId=" + s.user_id, "", false).body.find("\"IsPaused\":true") != std::string::npos; }));
+    order("/Playing/PlayPause");
+    CHECK(until(5, [&]() { return !app.player().paused(); }));
+    order("/Playing/Seek?seekPositionTicks=2000000000");
+    CHECK(until(30, [&]() { return near(200); }));
+    order("/Playing/Rewind");
+    order("/Playing/Rewind");
+    order("/Playing/Rewind");
+    CHECK(until(30, [&]() { return near(170); }));
+    CHECK(ask(session + "/Command", "{\"Name\":\"SetSubtitleStreamIndex\",\"Arguments\":{\"Index\":\"3\"}}", true).status == 204);
+    CHECK(until(5, [&]() { return app.film_subtitle() == 3; }));
+    CHECK(ask(session + "/Command", "{\"Name\":\"SetAudioStreamIndex\",\"Arguments\":{\"Index\":\"2\"}}", true).status == 204);
+    CHECK(until(30, [&]() { return app.film_audio() == 2 && playing(); }));
+    order("/Playing/Stop");
+    CHECK(until(5, [&]() { return !app.watching(); }));
+
+    // An episode, which replaces a film; then the one after it.
+    std::vector<MediaItem> e;
+    CHECK(phone.items(s, MediaList(MediaList::kSearch, "", "Serie"), &e, &total).ok());
+    e.erase(std::remove_if(e.begin(), e.end(), [](const MediaItem& i) { return i.type != kMediaEpisode || i.season != 1 || i.number != 1; }), e.end());
+    CHECK(e.size() == 1);
+    if (e.size() != 1) return;
+    order("/Playing?playCommand=PlayNow&itemIds=" + v[0].id);
+    CHECK(until(30, playing));
+    order("/Playing?playCommand=PlayNow&itemIds=" + e[0].id);
+    CHECK(until(30, [&]() { return app.film_id() == e[0].id && playing(); }));
+    CHECK(app.film_name().find("Serie") == 0);
+    CHECK(until(8, [&]() { return app.film_segment() >= 0; }));  // what is known of it has arrived, the next one too
+    order("/Playing/NextTrack");
+    CHECK(until(30, [&]() { return app.film_id() != e[0].id && playing(); }));
+    order("/Playing/Stop");
+    CHECK(until(5, [&]() { return !app.watching(); }));
+
+    // The server restarts: orders come again without the user doing anything.
+    const auto relay = [&](const char* word) {
+      HttpRequest q;
+      q.url = format("http://127.0.0.1:%u/%s", control, word);
+      q.allow_http = true;
+      HttpResponse r;
+      phone_http.perform(q, &r);
+      CHECK(r.status == 200);
+    };
+    relay("off");
+    until(3, []() { return false; });
+    relay("on");
+    CHECK(until(20, [&]() {
+      ask(session + "/Message", "{\"Text\":\"again\"}", true);
+      until(1, [&]() { return app.note() == "again"; });
+      return app.note() == "again";
+    }));
+    // Signed out: no longer listed.
+    CHECK(until(10, [&]() { return app.online().sign_out(); }));
+    CHECK(until(10, [&]() { return !find(); }));
+    CHECK(d.inside);
+  }
+#ifndef __PPU__
+  g_blank_video = false;
 #endif
 }

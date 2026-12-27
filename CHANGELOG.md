@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.9 (unreleased)
+
+- Control from another device: the console is in the "Play on" list of the other Jellyfin applications and can be
+  driven from the dashboard. Start a film or an episode, pause, stop, move, next episode, audio, subtitles, and
+  messages shown on the television.
+
 ## 0.9.8 (2026-12-23), first alpha
 
 The first version to be published. It was used on one PS3 with HEN, on a wired network: custom firmwares, Wi-Fi and

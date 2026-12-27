@@ -61,7 +61,7 @@ int on_connected(void* arg, char* remote_ip, char*, int, int) {
   Transfer* t = static_cast<Transfer*>(arg);
   char* scheme = nullptr;
   curl_easy_getinfo(t->curl, CURLINFO_SCHEME, &scheme);
-  if (scheme && strcasecmp(scheme, "https") == 0) {
+  if (scheme && (strcasecmp(scheme, "https") == 0 || strcasecmp(scheme, "wss") == 0)) {
     curl_tlssessioninfo* tls = nullptr;
     if (curl_easy_getinfo(t->curl, CURLINFO_TLS_SSL_PTR, &tls) == CURLE_OK && tls && tls->internals) {
       mbedtls_ssl_context* ssl = static_cast<mbedtls_ssl_context*>(tls->internals);
@@ -226,7 +226,13 @@ bool HttpClient::poll(HttpResponse* response) {
     const bool over = m && m->msg == CURLMSG_DONE;
     if (!over && code == CURLM_OK) return false;
     const CURLcode result = over ? m->data.result : CURLE_FAILED_INIT;  // `m` dies with the next call
-    curl_multi_remove_handle(multi_, curl_);
+    socket_ = background_->request.socket && result == CURLE_OK;
+    if (socket_) {  // the callbacks would outlive what they point to
+      curl_easy_setopt(curl_, CURLOPT_NOPROGRESS, 1L);
+      curl_easy_setopt(curl_, CURLOPT_XFERINFODATA, nullptr);
+    } else {
+      curl_multi_remove_handle(multi_, curl_);
+    }
     conclude(background_, result);
   }
   *response = std::move(background_->response);
@@ -235,7 +241,45 @@ bool HttpClient::poll(HttpResponse* response) {
   return true;
 }
 
+HttpClient::SocketEvent HttpClient::socket_receive(std::string* message) {
+  if (!socket_) return kSocketClosed;
+  char piece[4096];
+  for (size_t taken = 0; taken < 2 * kMaxMessage;) {  // the caller has other things to do
+    size_t n = 0;
+    const struct curl_ws_frame* f = nullptr;
+    const CURLcode code = curl_ws_recv(curl_, piece, sizeof piece, &n, &f);
+    if (code == CURLE_AGAIN) return kSocketNothing;
+    if (code != CURLE_OK || !f || (f->flags & CURLWS_CLOSE)) {
+      abandon();
+      return kSocketClosed;
+    }
+    taken += n + 1;
+    if (f->flags & (CURLWS_PING | CURLWS_PONG)) continue;  // curl has answered
+    if (partial_.size() + n > kMaxMessage) skipping_ = true;
+    if (!skipping_) partial_.append(piece, n);
+    if (f->bytesleft || (f->flags & CURLWS_CONT)) continue;
+    const bool whole = !skipping_ && (f->flags & CURLWS_TEXT);
+    skipping_ = false;
+    message->swap(partial_);
+    partial_.clear();
+    if (whole) return kSocketMessage;
+  }
+  return kSocketNothing;
+}
+
+bool HttpClient::socket_send(const std::string& message) {
+  if (!socket_) return false;
+  size_t sent = 0;
+  const CURLcode code = curl_ws_send(curl_, message.data(), message.size(), &sent, 0, CURLWS_TEXT);
+  return code == CURLE_OK && sent == message.size();
+}
+
 void HttpClient::abandon() {
+  if (socket_) {
+    socket_ = skipping_ = false;
+    partial_.clear();
+    curl_multi_remove_handle(multi_, curl_);
+  }
   if (!background_) return;
   if (background_->ready) {
     curl_multi_remove_handle(multi_, curl_);
@@ -268,7 +312,9 @@ bool HttpClient::prepare(Exchange* e) {
   e->detail[0] = 0;
   curl_easy_setopt(c, CURLOPT_ERRORBUFFER, e->detail);
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
-  curl_easy_setopt(c, CURLOPT_URL, req.url.c_str());
+  // curl names the same connection, with the same rules, "wss" and "ws".
+  curl_easy_setopt(c, CURLOPT_URL, req.socket ? ("ws" + req.url.substr(4)).c_str() : req.url.c_str());
+  if (req.socket) curl_easy_setopt(c, CURLOPT_CONNECT_ONLY, 2L);
   curl_easy_setopt(c, CURLOPT_USERAGENT, user_agent_.c_str());
   curl_easy_setopt(c, CURLOPT_HTTP_VERSION, long(CURL_HTTP_VERSION_1_1));
   if (resolve_) curl_easy_setopt(c, CURLOPT_RESOLVE, static_cast<curl_slist*>(resolve_));
@@ -280,14 +326,14 @@ bool HttpClient::prepare(Exchange* e) {
   curl_easy_setopt(c, CURLOPT_SSL_CTX_DATA, &tls_->chain);
 
   // An https request can never be redirected to http.
-  ok = ok && curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, https ? "https" : "http,https") == CURLE_OK;
+  ok = ok && curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, req.socket ? (https ? "wss" : "ws") : https ? "https" : "http,https") == CURLE_OK;
   ok = ok && curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, https ? "https" : "http,https") == CURLE_OK;
   ok = ok && curl_easy_setopt(c, CURLOPT_PREREQFUNCTION, on_connected) == CURLE_OK;
   curl_easy_setopt(c, CURLOPT_PREREQDATA, &t);
   // A body may hold a password, and 307 would send it again to wherever the server
   // says: such a request never follows a redirect, the caller decides.
   const bool has_body = !req.body.empty() || req.method == "POST";
-  curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, has_body ? 0L : 1L);
+  curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, has_body || req.socket ? 0L : 1L);
   curl_easy_setopt(c, CURLOPT_MAXREDIRS, kMaxRedirects);
 
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, long(req.connect_timeout_ms));

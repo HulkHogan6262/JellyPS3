@@ -6,6 +6,7 @@
 
 #include "cache/image_loader.h"
 #include "core/job_queue.h"
+#include "core/remote_link.h"
 #include "jellyfin/api.h"
 #include "network/discovery.h"
 #include "jellyfin/subtitles.h"
@@ -61,6 +62,7 @@ struct PlayExtras {
 };
 
 struct PlayTracks {
+  MediaItem film;
   std::vector<Track> audios, subtitles;
   int audio = -1, subtitle = -1;  // in use
   bool direct = false;    // the pictures are sent as they are
@@ -134,6 +136,10 @@ class Online : public ImageSource {
   void progress(uint32_t ms, bool paused);  // each frame, once something is shown
   void stop_playing(bool again);            // `again`: play() follows
   void cancel();
+  // Each frame: lets the network thread hear the orders of other devices while it has nothing else to do.
+  // It does so by itself during a playback.
+  void listen();
+  bool take_command(RemoteCommand* out);
   // For the image loader's thread. Refuses while an action runs, and an action interrupts it:
   // posters never delay what the user asked for.
   ImageResult fetch_image(const ImageRef& image, int width, int height, std::string* out) override;
@@ -163,6 +169,8 @@ class Online : public ImageSource {
   void report(int what, uint32_t position_ms);
   void report_if_due();
   void poll_subtitles();
+  void poll_remote();
+  static void job_listen(void* self);
   void ask_extras();
   void while_playing();
   JellyfinApi::Choice choose(const PlayOptions& options);
@@ -177,6 +185,9 @@ class Online : public ImageSource {
   HttpClient* reporter_ = nullptr;
   // The subtitles too, as finding them may take the server minutes.
   HttpClient* subtitler_ = nullptr;
+  RemoteLink* remote_ = nullptr;
+  std::atomic<bool> listening_{false};  // job_listen is queued
+  uint64_t listen_us_ = 0;              // main thread
   struct {
     int index = -1, tries = 0;
     bool running = false, done = false;
@@ -214,6 +225,7 @@ class Online : public ImageSource {
   int ask_port_ = 0;
   MediaQuery query_;
   std::vector<MediaPage> pages_;
+  std::vector<RemoteCommand> commands_;
   std::string item_;
   uint32_t start_ms_ = 0;
   bool again_ = false;

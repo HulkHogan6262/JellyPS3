@@ -44,6 +44,18 @@ class Browser {
   MediaQuery::Kind kind() const { return stack_.back().query.kind; }
   bool failed() const { return stack_.back().failed; }
   bool ready() const { return stack_.back().loaded; }
+  // For tests.
+  const MediaItem* current() const { return selected(stack_.back()); }
+  const MediaList& list() const { return stack_.back().query.list; }
+  int total() const { return stack_.back().total; }
+  bool genres_known() const { return stack_.back().genres_known; }
+  bool telling() const { return !marks_.empty(); }
+  bool refused() const { return !mark_error_.ok(); }
+  bool has_shelf(MediaList::Kind kind) const {
+    for (const Shelf& s : stack_.front().shelves)
+      if (s.kind == kind) return true;
+    return false;
+  }
 
   static const int kPage = 100;  // items per request
 
@@ -66,6 +78,10 @@ class Browser {
     int season = 0;
     std::string season_id;  // the one to open on
     float scroll_y = 0, scroll_season = 0;
+    // How a library is sorted: the panel, and what it proposes.
+    bool choosing = false, genres_known = false;
+    int choice = 1;
+    std::vector<MediaItem> genres;
 
     const MediaItem* at(int index) const;
   };
@@ -80,6 +96,19 @@ class Browser {
   static bool needs(const Screen& s, MediaQuery* query);
   static const MediaItem* selected(const Screen& s);
   void choose_season(int index);
+  // Shown at once, told to the server as soon as the network is free, undone if it refuses.
+  void mark(const MediaItem& item, JellyfinApi::Mark what, bool on);
+  void show_mark(const std::string& id, JellyfinApi::Mark what, bool on);
+  static bool sortable(const Screen& s) { return s.query.kind == MediaQuery::kList && s.query.list.kind == MediaList::kLibrary; }
+  struct Choice {
+    enum Kind { kTitle, kSort, kUnwatched, kFavorites, kGenre } kind;
+    int value;  // MediaList::Sort, or place in `genres`, -1: all
+    StringId text;
+  };
+  static std::vector<Choice> choices(const Screen& s);
+  void update_choices(uint32_t hit, uint32_t nav, Online* online);
+  void draw_choices(DrawList* l);
+  std::string choices_text(const Screen& s) const;
   void reload();
 
   const char* t(StringId id) const { return tr(c_->lang, id); }
@@ -97,12 +126,16 @@ class Browser {
   void draw_caption(DrawList* l, const MediaItem& i, float x, float y, float w, bool focused);
   void draw_backdrop(DrawList* l, const MediaItem& i, float width, float alpha);
   void draw_card(DrawList* l, const MediaItem* i, float x, float y, float w, float h, bool focused);
+  void draw_favorite(DrawList* l, const MediaItem& i, float x, float y);
   void draw_marks(DrawList* l, const MediaItem& i, float x, float y, float w, float h);
   void draw_name(DrawList* l, const std::string& s, float x, float y, float w, int lines);
 
   std::vector<Screen> stack_;
   MediaQuery asked_;  // running; kNone when nothing is
   std::string pending_search_;
+  std::vector<MediaQuery> marks_;  // not known to the server yet
+  ApiResult mark_error_;           // shown until the next button
+  std::map<std::string, MediaList> sorted_;  // by library, until the application is left
   std::string play_id_, play_name_;
   uint32_t play_start_ = 0, play_length_ = 0;
   uint64_t failed_us_ = 0;    // when the screen on top failed

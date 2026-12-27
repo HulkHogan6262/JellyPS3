@@ -175,7 +175,7 @@ void* entry(void* p) {
 }
 }  // namespace
 
-bool Thread::start(const char*, void (*fn)(void*), void* arg, size_t) {
+bool Thread::start(const char*, void (*fn)(void*), void* arg, size_t, bool) {
   Start* s = new Start;
   s->fn = fn;
   s->arg = arg;

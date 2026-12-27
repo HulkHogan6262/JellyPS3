@@ -87,7 +87,8 @@ class Semaphore {
 class Thread {
  public:
   Thread() : impl_(nullptr) {}
-  bool start(const char* name, void (*fn)(void*), void* arg, size_t stack_size);
+  // `background`: only runs when no other thread wants to.
+  bool start(const char* name, void (*fn)(void*), void* arg, size_t stack_size, bool background = false);
   void join();
 
  private:

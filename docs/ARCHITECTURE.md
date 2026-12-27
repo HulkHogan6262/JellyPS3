@@ -63,6 +63,12 @@ platform/ps3/main.cpp      platform/desktop/main.cpp
   in the last three frames is never overwritten: the RSX may still be reading it.
 - **No image cache in main memory:** decoded images live in video memory, which is the larger of the
   two, and reading a 20 KB file again costs less than decoding it.
+- **Small pictures while seeking:** the server puts a hundred in one JPEG of 3200 x 1800. The network thread fetches it
+  beside the film (`Online::poll_sheets`), and `Sheets` decodes it on a thread of a lower priority than all the others,
+  since that takes the console a while. Two sheets stay decoded in video memory (61 MB), and `DrawList::image_part` draws
+  one picture out of them. The sheet of the place being watched is prepared in advance.
+- **Favourites and watched:** `Browser::mark` changes what is on screen at once and queues a `MediaQuery::kMark`, sent
+  before any other request. A refusal undoes it. The home page is then asked again.
 - **Disk cache:** one file per image, named after the item and its image tag, with a checksum. Files are
   not flushed one by one; the directory, not the index, says what exists. The index only keeps the order of use.
 - **Two threads per playback:** one reads the stream and decodes the sound up to 2 s ahead, the other

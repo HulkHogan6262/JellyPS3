@@ -17,12 +17,13 @@ enum Activity { kActNone, kActCheck, kActRestore, kActSignIn, kActQuickConnect, 
 
 // What the interface wants to show next.
 struct MediaQuery {
-  enum Kind { kNone, kHome, kList, kSeries, kDetails } kind = kNone;
+  enum Kind { kNone, kHome, kList, kSeries, kDetails, kMark } kind = kNone;
   MediaList list{MediaList::kViews};  // kList
-  std::string id;                      // kSeries, kDetails
+  std::string id;                      // kSeries, kDetails, kMark
+  JellyfinApi::Mark mark = JellyfinApi::kFavorite;  // kMark: nothing to show, something to tell the server
+  bool on = false;
   bool operator==(const MediaQuery& o) const {
-    return kind == o.kind && id == o.id && list.kind == o.list.kind && list.id == o.list.id && list.extra == o.list.extra &&
-           list.start == o.list.start;
+    return kind == o.kind && id == o.id && list.same(o.list) && mark == o.mark && on == o.on;
   }
 };
 
@@ -80,6 +81,12 @@ struct Subtitles {
   std::vector<Cue> cues;
 };
 
+// Small pictures of the film being played, still compressed.
+struct Sheet {
+  std::string item, jpeg;  // no picture: it could not be fetched
+  int index = -1;
+};
+
 struct OnlineState {
   Activity activity = kActNone;
   int ca_count = 0;
@@ -133,6 +140,9 @@ class Online : public ImageSource {
   void choose_subtitle(int index);          // text ones, or -1: the film goes on meanwhile
   bool take_extras(PlayExtras* out);        // once per film, some time after its first picture
   bool take_subtitles(Subtitles* out);      // when they arrive, perhaps minutes later
+  // The sheet of small pictures wanted now, or -1. Fetched beside the film.
+  void want_sheet(int index) { sheet_wanted_ = index; }
+  bool take_sheet(Sheet* out);
   void progress(uint32_t ms, bool paused);  // each frame, once something is shown
   void stop_playing(bool again);            // `again`: play() follows
   void cancel();
@@ -169,6 +179,7 @@ class Online : public ImageSource {
   void report(int what, uint32_t position_ms);
   void report_if_due();
   void poll_subtitles();
+  void poll_sheets();
   void poll_remote();
   static void job_listen(void* self);
   void ask_extras();
@@ -185,6 +196,14 @@ class Online : public ImageSource {
   HttpClient* reporter_ = nullptr;
   // The subtitles too, as finding them may take the server minutes.
   HttpClient* subtitler_ = nullptr;
+  // And the small pictures, which are large files.
+  HttpClient* sheeter_ = nullptr;
+  std::atomic<int> sheet_wanted_{-1};
+  struct {
+    std::string item;
+    int index = -1;
+    bool running = false;
+  } sheet_fetch_;
   RemoteLink* remote_ = nullptr;
   std::atomic<bool> listening_{false};  // job_listen is queued
   uint64_t listen_us_ = 0;              // main thread
@@ -234,5 +253,7 @@ class Online : public ImageSource {
   Subtitles subtitles_;
   PlayExtras extras_;
   bool new_tracks_ = false, new_subtitles_ = false, new_extras_ = false;
+  Sheet sheet_;
+  bool new_sheet_ = false;
   ByteQueue* stream_ = nullptr;
 };

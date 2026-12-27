@@ -6,6 +6,7 @@
 #include "cache/disk_cache.h"
 #include "cache/image_decode.h"
 #include "cache/image_loader.h"
+#include "cache/sheets.h"
 #include "core/storage.h"
 #include "test.h"
 #include "utils/file.h"
@@ -179,4 +180,70 @@ TEST(image_loader) {
   l.stop();
   CHECK(l.stats().from_disk == 1 && l.stats().from_source == 0);
   again.clear();
+}
+
+TEST(sheet_decoding) {
+  std::vector<uint8_t> out(64 * 64 * 4, 7);
+  int stride = 0, w = 0, h = 0;
+  CHECK(decode_sheet(jpeg(), out.size(), out.data(), &stride, &w, &h));
+  CHECK(w > 0 && h > 0 && stride >= w && stride % 16 == 0 && out[0] == 255);
+  CHECK(!decode_sheet(jpeg(), size_t(stride) * h * 4 - 1, out.data(), &stride, &w, &h));  // no room
+  CHECK(!decode_sheet("", out.size(), out.data(), &stride, &w, &h));
+  const size_t scan = jpeg().find("\xFF\xDA");
+  std::string slow = jpeg();
+  for (int i = 0; i < 20; i++) slow += jpeg().substr(scan);
+  CHECK(!decode_sheet(slow, out.size(), out.data(), &stride, &w, &h));
+}
+
+TEST(sheets_of_small_pictures) {
+  std::vector<uint8_t> memory(Sheets::memory_size());
+  Sheets s;
+  CHECK(!s.start(nullptr) && !s.available());
+  CHECK(s.start(memory.data()) && s.available());
+  Sheets::Picture p;
+  const auto give = [&](const std::string& film, int index, std::string text) {
+    s.give(film, index, &text);
+    CHECK(s.busy());
+    for (int i = 0; i < 1000 && s.busy(); i++) {
+      s.begin_frame();
+      platform::sleep_us(1000);
+    }
+    CHECK(!s.busy());
+  };
+  give("a", 0, jpeg());
+  CHECK(s.has("a", 0) && !s.has("a", 1) && !s.has("b", 0) && s.get("a", 0, &p) && p.pixels && p.width > 0);
+  give("a", 1, jpeg());
+  CHECK(s.has("a", 0) && s.has("a", 1) && !s.failed());
+  // The one not shown for the longest leaves its place, and what is on screen keeps it.
+  for (int i = 0; i < 5; i++) {
+    s.begin_frame();
+    CHECK(s.get("a", 0, &p));
+  }
+  give("a", 2, jpeg());
+  CHECK(s.has("a", 0) && !s.has("a", 1) && s.has("a", 2));
+  give("a", 3, "not a picture");
+  CHECK(s.failed() && !s.failed() && !s.has("a", 3));
+}
+
+// While both are on screen no place is free: the new one waits for them.
+TEST(sheets_wait_for_the_display) {
+  std::vector<uint8_t> memory(Sheets::memory_size());
+  Sheets s;
+  CHECK(s.start(memory.data()));
+  Sheets::Picture p;
+  for (int k = 0; k < 2; k++) {
+    std::string text = jpeg();
+    s.give("a", k, &text);
+    for (int i = 0; i < 1000 && s.busy(); i++) s.begin_frame(), platform::sleep_us(1000);
+  }
+  std::string text = jpeg();
+  s.get("a", 0, &p);
+  s.get("a", 1, &p);
+  s.give("a", 2, &text);
+  for (int i = 0; i < 50; i++) {
+    s.begin_frame();
+    CHECK(s.get("a", 0, &p) && s.get("a", 1, &p) && s.busy());
+  }
+  for (int i = 0; i < 1000 && s.busy(); i++) s.begin_frame(), platform::sleep_us(1000);
+  CHECK(s.has("a", 2));
 }

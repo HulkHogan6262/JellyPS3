@@ -212,6 +212,22 @@
   X(HintSeason, "Season", "Saison") \
   X(HintRetry, "Try again", "Réessayer") \
   X(HintPage, "Page", "Page") \
+  X(ShelfFavorites, "Favourites", "Favoris") \
+  X(HintFavorite, "Favourite", "Favori") \
+  X(HintUnwatched, "Not watched", "Non vu") \
+  X(HintSort, "Sort", "Trier") \
+  X(HintClose, "Close", "Fermer") \
+  X(SortTitle, "Sort by", "Trier par") \
+  X(SortName, "Name", "Nom") \
+  X(SortAdded, "Date added", "Date d'ajout") \
+  X(SortRating, "Rating", "Note") \
+  X(SortRelease, "Release date", "Date de sortie") \
+  X(SortRandom, "At random", "Au hasard") \
+  X(ShowTitle, "Show", "Afficher") \
+  X(ShowUnwatched, "Unwatched only", "Non vus seulement") \
+  X(ShowFavorites, "Favourites only", "Favoris seulement") \
+  X(GenreTitle, "Genre", "Genre") \
+  X(GenreAll, "All", "Tous") \
   X(BtnTriangle, "Triangle", "Triangle")
 
 enum StringId {

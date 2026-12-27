@@ -6,6 +6,7 @@
 
 #include "cache/disk_cache.h"
 #include "cache/image_loader.h"
+#include "cache/sheets.h"
 #include "config/config.h"
 #include "core/job_queue.h"
 #include "core/online.h"
@@ -24,6 +25,7 @@ struct DisplayInfo {
   void* picture_memory = nullptr;  // where the display can read decoded pictures; null: no video
   size_t picture_memory_size = 0;
   void* image_memory = nullptr;    // same for the posters, ImageLoader::memory_size() bytes; null: titles only
+  void* sheet_memory = nullptr;    // same for the small pictures of a film, Sheets::memory_size() bytes; null: none
   uint32_t video_memory_total = 0, video_memory_used = 0;  // 0 when unknown
 };
 
@@ -63,6 +65,7 @@ class App {
   uint32_t film_position() const { return film_.position_ms; }
   int film_segment() const { return film_.segment; }
   bool offers_next() const { return film_.offering || film_.over; }
+  bool film_thumbnail() const { return thumbnail_; }  // drawn in the last frame
   const Player& player() const { return player_; }
   const std::string& film_name() const { return film_.name; }
   int film_audio() const { return film_.tracks.audio; }
@@ -123,6 +126,8 @@ class App {
   void play_from(uint32_t ms);  // the film being watched
   void leave_film();
   void draw_film(DrawList* l);
+  void update_sheets();
+  void draw_thumbnail(DrawList* l, float middle);
   void draw_subtitles(DrawList* l, float bottom);
   struct TrackRow {
     enum Kind { kTitle, kAudio, kSubtitle, kQuality, kSkipIntro, kNextEpisode, kRate } kind;
@@ -144,6 +149,8 @@ class App {
   DiskCache cache_;
   Online online_;
   ImageLoader images_;  // after what it uses
+  Sheets sheets_;
+  bool thumbnail_ = false;
   OnlineState net_;  // this frame's snapshot
   bool bad_address_, want_text_;
   uint32_t keyboard_error_ = 0;
@@ -188,6 +195,9 @@ class App {
     Subtitles subtitles;        // text ones; `index` tells which, before they arrive too
     bool fetching = false;
     uint64_t failed_until = 0;  // the message about it
+    bool sheet_asked = false;    // small pictures on their way
+    int sheet_errors = 0;
+    uint64_t sheet_retry = 0;
     bool choosing = false;      // the list of tracks is open
     int row = 0;
     uint64_t too_heavy_until = 0;  // the message about it

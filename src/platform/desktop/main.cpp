@@ -32,7 +32,7 @@ static int run_window(App* app, DrawList* list, FontAtlas* atlas, SoftRenderer* 
       {SDL_SCANCODE_UP, kUp}, {SDL_SCANCODE_DOWN, kDown}, {SDL_SCANCODE_LEFT, kLeft},
       {SDL_SCANCODE_RIGHT, kRight}, {SDL_SCANCODE_RETURN, kCross}, {SDL_SCANCODE_BACKSPACE, kCircle},
       {SDL_SCANCODE_T, kTriangle}, {SDL_SCANCODE_S, kSquare}, {SDL_SCANCODE_Q, kL1},
-      {SDL_SCANCODE_W, kR1}, {SDL_SCANCODE_A, kL2}, {SDL_SCANCODE_D, kR2}, {SDL_SCANCODE_SPACE, kStart}};
+      {SDL_SCANCODE_W, kR1}, {SDL_SCANCODE_A, kL2}, {SDL_SCANCODE_D, kR2}, {SDL_SCANCODE_SPACE, kStart}, {SDL_SCANCODE_TAB, kSelect}};
   static const struct { SDL_GameControllerButton b; uint32_t button; } buttons[] = {
       {SDL_CONTROLLER_BUTTON_DPAD_UP, kUp}, {SDL_CONTROLLER_BUTTON_DPAD_DOWN, kDown},
       {SDL_CONTROLLER_BUTTON_DPAD_LEFT, kLeft}, {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, kRight},
@@ -108,6 +108,8 @@ int main(int argc, char** argv) {
   display.height = h;
   std::vector<uint8_t> images(ImageLoader::memory_size());
   display.image_memory = images.data();
+  std::vector<uint8_t> sheets(Sheets::memory_size());
+  display.sheet_memory = sheets.data();
   App app;  // after the memory it writes to
   app.start(display);
 
@@ -123,9 +125,9 @@ int main(int argc, char** argv) {
     if (tab == App::kTabPad) pad.buttons = kCross;  // show what a press looks like
     app.update(pad, platform::time_us());
     app.draw(&list);
-    // One second after each key: u d l r, x (Cross), c, s, t, 1 and 2 (L1, R1); any other character waits.
-    static const char kKeys[] = "udlrxcst12";
-    static const uint32_t kButtons[] = {kUp, kDown, kLeft, kRight, kCross, kCircle, kSquare, kTriangle, kL1, kR1};
+    // One second after each key: u d l r, x (Cross), c, s, t, 1 and 2 (L1, R1), e (SELECT); any other character waits.
+    static const char kKeys[] = "udlrxcst12e";
+    static const uint32_t kButtons[] = {kUp, kDown, kLeft, kRight, kCross, kCircle, kSquare, kTriangle, kL1, kR1, kSelect};
     for (const char* p = press; p && *p; p++)
       for (int frame = 0; frame < 60; frame++) {
         const char* key = strchr(kKeys, *p);

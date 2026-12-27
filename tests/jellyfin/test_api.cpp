@@ -1268,3 +1268,200 @@ TEST(api_remote_control) {
   g_blank_video = false;
 #endif
 }
+
+TEST(api_marks_and_sorting) {
+  Session s;
+  CHECK(api().sign_in(kUser, kPassword, &s).ok());
+  std::vector<MediaItem> v, found;
+  int total = 0;
+  CHECK(browse(s, "movies", &v, &total).ok() && v.size() == 4);
+  if (v.size() != 4) return;
+  const std::string film = v[1].id;
+  const auto favorites = [&]() {
+    CHECK(api().items(s, MediaList(MediaList::kFavorites), &found, &total).ok());
+    return int(found.size());
+  };
+  const int before = favorites();
+  for (int twice = 0; twice < 2; twice++) CHECK(api().mark(s, film, JellyfinApi::kFavorite, true).ok());
+  CHECK(favorites() == before + 1);
+  MediaItem d;
+  CHECK(api().details(s, film, &d).ok() && d.favorite && !v[1].favorite);
+  CHECK(api().mark(s, film, JellyfinApi::kFavorite, false).ok() && favorites() == before);
+  CHECK(!api().mark(s, "../x", JellyfinApi::kFavorite, true).ok());
+
+  std::vector<MediaItem> views;
+  CHECK(api().items(s, MediaList(MediaList::kViews), &views, &total).ok());
+  std::string library;
+  for (const MediaItem& i : views)
+    if (i.collection == "movies") library = i.id;
+  MediaList l(MediaList::kLibrary, library, "movies");
+  const auto names = [&]() {
+    CHECK(api().items(s, l, &found, &total).ok());
+    std::string out;
+    for (const MediaItem& i : found) out += i.name[0];
+    return out;
+  };
+  CHECK(names() == "CDLS");
+  l.sort = MediaList::kByRating;
+  CHECK(names().compare(0, 2, "SD") == 0);
+  l.sort = MediaList::kByRelease;
+  CHECK(names().size() == 4 && names()[3] == 'S');
+  l.sort = MediaList::kByAdded;
+  CHECK(names().size() == 4);
+  l.sort = MediaList::kAtRandom;
+  CHECK(names().size() == 4);
+  l.sort = MediaList::kByName;
+  CHECK(api().mark(s, film, JellyfinApi::kWatched, true).ok());
+  l.unwatched = true;
+  CHECK(names().find('D') == std::string::npos);
+  l.favorites = true;
+  CHECK(names().empty());
+  l.unwatched = l.favorites = false;
+  CHECK(api().mark(s, film, JellyfinApi::kWatched, false).ok() && names() == "CDLS");
+  std::vector<MediaItem> genres;
+  CHECK(api().items(s, MediaList(MediaList::kGenres, library, "movies"), &genres, &total).ok() && genres.size() == 2);
+  if (genres.size() == 2) {
+    CHECK(genres[1].name == "Drame");
+    l.genre = genres[1].id;
+    CHECK(names() == "CD");
+  }
+  l.genre = "x&y";
+  CHECK(!api().items(s, l, &found, &total).ok());
+
+  CHECK(api().details(s, v[2].id, &d).ok() && d.thumbnails.valid());
+  CHECK(d.thumbnails.width == 320 && d.thumbnails.height == 180 && d.thumbnails.interval == 10000 && d.thumbnails.per_sheet() == 100);
+  CHECK(d.thumbnails.at(0) == 0 && d.thumbnails.at(25000) == 2 && d.thumbnails.at(4000000000u) == d.thumbnails.count - 1);
+}
+
+// The same with the buttons, then the small pictures while seeking.
+TEST(api_library_and_thumbnails) {
+  close_http();
+  std::string text;
+  unsigned port = 0, control = 0;
+  CHECK(read_file(data_path("tmp/api-relay.cfg"), &text, 64) && sscanf(text.c_str(), "%u %u", &port, &control) == 2);
+  FontAtlas atlas;
+  CHECK(build_atlas(&atlas));
+  std::string memory(FrameQueue::kMaxFrames * FrameQueue::kFrameSize, 0);
+  std::vector<uint8_t> images(ImageLoader::memory_size()), sheets(Sheets::memory_size());
+#ifndef __PPU__
+  g_blank_video = true;
+#endif
+  remove(data_path("config/settings.cfg").c_str());
+  remove(data_path("config/session.cfg").c_str());
+  {
+    Driver d(atlas);
+    d.real_time = true;
+    App& app = d.app;
+    DisplayInfo display;
+    display.image_memory = images.data();
+    display.sheet_memory = sheets.data();
+    display.picture_memory = &memory[0];
+    display.picture_memory_size = memory.size();
+    app.start(display);
+    const auto until = [&](uint32_t seconds, const std::function<bool()>& what) {
+      const uint64_t limit = platform::time_us() + seconds * 1000000ull;
+      while (platform::time_us() < limit) {
+        if (what()) return true;
+        d.frame(0);
+        FrameQueue::Frame f;
+        if (app.watching()) app.video_frame(&f);
+      }
+      return false;
+    };
+    const Browser& b = app.browser();
+    const auto idle = [&]() { return !b.telling() && b.ready() && app.online().state().activity == kActNone; };
+    const auto relay = [&](const char* word) {
+      HttpRequest q;
+      q.url = format("http://127.0.0.1:%u/%s", control, word);
+      q.allow_http = true;
+      HttpClient c;
+      CHECK(c.init(std::string(platform::resource_dir()) + "cacert.pem", ""));
+      HttpResponse r;
+      c.perform(q, &r);
+      CHECK(r.status == 200);
+    };
+    CHECK(until(10, [&]() { return app.set_server(format("http://127.0.0.1:%u", port)); }));
+    CHECK(until(10, [&]() { return app.online().sign_in("nopass", ""); }));
+    CHECK(until(10, [&]() { return app.setup().step() == Setup::kReady; }));
+    d.press(kCross);
+    CHECK(d.arrive(MediaQuery::kHome, 1) && !b.has_shelf(MediaList::kFavorites));
+    d.press(kCross);
+    CHECK(d.arrive(MediaQuery::kList, 2) && b.total() == 4);
+
+    d.press(kSelect);
+    CHECK(until(10, [&]() { return b.genres_known(); }));
+    d.press(kDown);
+    d.press(kDown);
+    d.press(kCross);  // rating
+    CHECK(b.list().sort == MediaList::kByRating);
+    CHECK(until(10, [&]() { return b.current() && b.current()->name[0] == 'S'; }));
+    d.press(kUp);
+    d.press(kUp);
+    d.press(kUp);  // not on the title
+    d.press(kCross);
+    CHECK(b.list().sort == MediaList::kByName);
+    for (int i = 0; i < 30; i++) d.press(kDown);
+    d.press(kCross);  // the last genre
+    CHECK(until(10, [&]() { return b.total() == 2; }) && !b.list().genre.empty());
+    d.press(kUp);
+    d.press(kUp);
+    d.press(kCross);  // all of them
+    CHECK(until(10, [&]() { return b.total() == 4; }) && b.list().genre.empty());
+    d.press(kSelect);
+    d.press(kRight);
+    d.press(kRight);  // Long
+    d.press(kCross);
+    CHECK(d.arrive(MediaQuery::kDetails, 3) && b.current()->name[0] == 'L' && !b.current()->favorite);
+
+    d.press(kTriangle);
+    CHECK(b.current()->favorite);  // at once
+    d.press(kSelect);
+    CHECK(b.current()->played && until(10, idle) && b.current()->favorite && b.current()->played);
+    d.press(kSelect);
+    CHECK(until(10, idle) && !b.current()->played);
+    d.press(kTriangle);  // four times: only the last one counts
+    d.press(kTriangle);
+    d.press(kTriangle);
+    d.press(kTriangle);
+    CHECK(until(10, idle) && b.current()->favorite);
+    relay("off");
+    d.press(kTriangle);  // undone as soon as the server cannot be told
+    CHECK(until(20, [&]() { return b.refused(); }) && b.current()->favorite);
+    relay("on");
+    until(1, []() { return false; });
+    d.press(kSquare);
+    CHECK(until(30, idle) && b.current()->favorite);
+
+    // A film: the pictures are there before they are asked for.
+    d.press(kCross);
+    CHECK(until(30, [&]() { return app.watching() && app.film_position() > 14000; }));
+    CHECK(!app.film_thumbnail());
+    d.press(kR1);
+    CHECK(app.film_thumbnail());
+    CHECK(until(30, [&]() { return app.film_position() > 70000 && app.player().shown() > 5; }) && !app.film_thumbnail());
+    d.press(kCircle);
+    CHECK(until(10, [&]() { return !app.watching() && idle(); }));
+
+    d.press(kCircle);
+    d.press(kCircle);
+    CHECK(d.arrive(MediaQuery::kHome, 1));
+    CHECK(until(10, [&]() { return b.has_shelf(MediaList::kFavorites) && idle(); }));
+    d.press(kCross);
+    CHECK(d.arrive(MediaQuery::kList, 2) && b.current());
+    d.press(kRight);
+    d.press(kRight);
+    d.press(kCross);
+    CHECK(d.arrive(MediaQuery::kDetails, 3) && b.current()->favorite);
+    d.press(kTriangle);
+    CHECK(until(10, idle));
+    d.press(kCircle);
+    d.press(kCircle);
+    CHECK(until(10, [&]() { return !b.has_shelf(MediaList::kFavorites) && idle(); }));
+    CHECK(until(10, [&]() { return app.online().sign_out(); }));
+    CHECK(until(10, [&]() { return !app.online().state().signed_in; }));
+    CHECK(d.inside && d.most < DrawList::kMaxQuads * 4);
+  }
+#ifndef __PPU__
+  g_blank_video = false;
+#endif
+}

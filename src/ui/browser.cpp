@@ -23,7 +23,7 @@ const float kWideW = 256, kWideH = 144, kShelfTitle = 36, kShelfGap = 16, kShelv
 
 const float kListX = 352, kEpisodeStep = 114, kEpisodesY = 168, kStillW = 160, kStillH = 90;
 
-bool is_wide(const Shelf& s) { return s.kind != MediaList::kLatest; }
+bool is_wide(const Shelf& s) { return s.kind != MediaList::kLatest && s.kind != MediaList::kFavorites; }
 // A library's picture carries its name.
 bool has_caption(const Shelf& s) { return s.kind == MediaList::kResume || s.kind == MediaList::kNextUp; }
 float shelf_height(const Shelf& s) {
@@ -48,6 +48,8 @@ Color background_at(float y) {
   return c;
 }
 
+const StringId kSortNames[MediaList::kSorts] = {kStrSortName, kStrSortAdded, kStrSortRating, kStrSortRelease, kStrSortRandom};
+
 int clamp(int v, int low, int high) { return v < low ? low : v > high ? high : v; }
 }  // namespace
 
@@ -62,6 +64,9 @@ void Browser::reset() {
   stack_[0].query.kind = MediaQuery::kHome;
   asked_ = MediaQuery();
   pending_search_.clear();
+  marks_.clear();
+  mark_error_ = ApiResult();
+  sorted_.clear();
   unsupported_ = false;
 }
 
@@ -94,6 +99,8 @@ void Browser::open(const MediaItem& i, Online* online) {
   if (i.type == kMediaLibrary || i.type == kMediaFolder) {
     q.kind = MediaQuery::kList;
     q.list = MediaList(MediaList::kLibrary, i.id, i.type == kMediaFolder ? "folder" : i.collection, 0, kPage);
+    const auto known = sorted_.find(i.id);
+    if (known != sorted_.end()) q.list = known->second;
   } else if (i.type == kMediaSeries || (i.type == kMediaSeason && !i.series_id.empty())) {
     q.kind = MediaQuery::kSeries;
     q.id = i.type == kMediaSeries ? i.id : i.series_id;
@@ -111,7 +118,39 @@ void Browser::open(const MediaItem& i, Online* online) {
   else top().item = item;  // shown while the rest arrives
 }
 
+void Browser::show_mark(const std::string& id, JellyfinApi::Mark what, bool on) {
+  const auto update = [&](MediaItem* i) {
+    if (i->id != id) return;
+    if (what == JellyfinApi::kFavorite) i->favorite = on;
+    else i->played = on, i->position = 0;  // as the server does
+  };
+  for (Screen& s : stack_) {
+    update(&s.item);
+    for (Shelf& shelf : s.shelves)
+      for (MediaItem& i : shelf.items) update(&i);
+    for (auto& page : s.pages)
+      for (MediaItem& i : page.second) update(&i);
+  }
+}
+
+void Browser::mark(const MediaItem& item, JellyfinApi::Mark what, bool on) {
+  if (item.id.empty()) return;
+  MediaQuery q;
+  q.kind = MediaQuery::kMark;
+  q.id = item.id;
+  q.mark = what;
+  q.on = on;
+  // Only the last word counts, but the one being told must be heard to its end.
+  for (size_t i = marks_.size(); i-- > 0;)
+    if (marks_[i].id == q.id && marks_[i].mark == what && !(marks_[i] == asked_)) marks_.erase(marks_.begin() + i);
+  marks_.push_back(q);
+  show_mark(q.id, what, on);  // `item` may be one of those it changes
+}
+
 void Browser::play(const MediaItem& i, bool from_start) {
+  // Told after the playback, it would forget where that one stopped.
+  for (size_t k = marks_.size(); k-- > 0;)
+    if (marks_[k].id == i.id && marks_[k].mark == JellyfinApi::kWatched) marks_.erase(marks_.begin() + k);
   play_start_ = from_start ? 0 : i.position;
   play_length_ = i.seconds;
   play_id_ = i.id;
@@ -182,12 +221,40 @@ bool Browser::needs(const Screen& s, MediaQuery* q) {
     q->list.start = i / kPage * kPage;
     return true;
   }
+  // Also to name the genre of a library that was left sorted.
+  if ((s.choosing || !s.query.list.genre.empty()) && !s.genres_known && (s.query.list.extra == "movies" || s.query.list.extra == "tvshows")) {
+    q->kind = MediaQuery::kList;
+    q->list = MediaList(MediaList::kGenres, s.query.list.id, s.query.list.extra, 0, 300);
+    return true;
+  }
   return false;
 }
 
 void Browser::receive(MediaPage* p) {
   if (!p->kept) asked_ = MediaQuery();
   if (p->result.error == kApiHttp && p->result.http == kHttpCancelled) return;  // asked again when needed
+  if (p->query.kind == MediaQuery::kMark) {
+    for (size_t i = 0; i < marks_.size(); i++)
+      if (marks_[i] == p->query) {
+        marks_.erase(marks_.begin() + i);
+        break;
+      }
+    if (!p->result.ok()) {
+      mark_error_ = p->result;
+      show_mark(p->query.id, p->query.mark, !p->query.on);
+    }
+    for (Screen& s : stack_)
+      if (s.query.kind != MediaQuery::kList) s.stale = true;  // the shelves and the numbers of episodes left change too
+    return;
+  }
+  if (p->query.kind == MediaQuery::kList && p->query.list.kind == MediaList::kGenres) {
+    for (Screen& s : stack_)
+      if (sortable(s) && s.query.list.id == p->query.list.id) {
+        s.genres_known = true;
+        s.genres = p->items;  // none if it failed: the rest of the panel does without
+      }
+    return;
+  }
   for (Screen& s : stack_) {
     if (s.query.kind != MediaQuery::kList && s.query == p->query) {
       if (p->kept && !s.shelves.empty()) return;  // older than what is shown
@@ -231,7 +298,8 @@ void Browser::receive(MediaPage* p) {
       s.result = p->result;
       if (s.failed) return;
       if (s.query.kind == MediaQuery::kList) s.loaded = true;
-      s.total = p->total;
+      // Each page of a draw would be another draw: there is only one.
+      s.total = p->query.list.sort == MediaList::kAtRandom ? int(p->items.size()) : p->total;
       s.selected = clamp(s.selected, 0, std::max(0, s.total - 1));
       s.pages[p->query.list.start / kPage].swap(p->items);
       while (s.pages.size() > kMaxPages) {
@@ -263,6 +331,47 @@ void Browser::reload() {
   s.total = -1;
 }
 
+std::vector<Browser::Choice> Browser::choices(const Screen& s) {
+  std::vector<Choice> rows;
+  rows.push_back({Choice::kTitle, 0, kStrSortTitle});
+  for (int i = 0; i < MediaList::kSorts; i++) rows.push_back({Choice::kSort, i, kSortNames[i]});
+  rows.push_back({Choice::kTitle, 0, kStrShowTitle});
+  rows.push_back({Choice::kUnwatched, 0, kStrShowUnwatched});
+  rows.push_back({Choice::kFavorites, 0, kStrShowFavorites});
+  if (s.genres.empty()) return rows;
+  rows.push_back({Choice::kTitle, 0, kStrGenreTitle});
+  for (int i = -1; i < int(s.genres.size()); i++) rows.push_back({Choice::kGenre, i, kStrGenreAll});
+  return rows;
+}
+
+void Browser::update_choices(uint32_t hit, uint32_t nav, Online* online) {
+  Screen& s = top();
+  const std::vector<Choice> rows = choices(s);
+  const int n = int(rows.size()), step = (nav & kDown ? 1 : 0) - (nav & kUp ? 1 : 0);
+  int to = s.choice + step;
+  while (step && to >= 0 && to < n && rows[to].kind == Choice::kTitle) to += step;
+  if (to >= 0 && to < n) s.choice = to;
+  if (hit & (kCircle | kSelect)) {
+    s.choosing = false;
+    return;
+  }
+  if (!(hit & kCross) || s.choice >= n) return;
+  const Choice& c = rows[s.choice];
+  MediaList l = s.query.list;
+  if (c.kind == Choice::kSort) l.sort = MediaList::Sort(c.value);
+  if (c.kind == Choice::kUnwatched) l.unwatched = !l.unwatched;
+  if (c.kind == Choice::kFavorites) l.favorites = !l.favorites;
+  if (c.kind == Choice::kGenre) l.genre = c.value < 0 ? "" : s.genres[c.value].id;
+  if (l.same(s.query.list) && l.sort != MediaList::kAtRandom) return;  // another draw is worth asking for
+  s.query.list = l;
+  sorted_.erase(l.id);
+  sorted_.insert(std::make_pair(l.id, l));
+  reload();
+  s.selected = 0;
+  s.scroll_y = 0;
+  if (asked_.kind != MediaQuery::kNone) online->cancel();
+}
+
 const MediaItem* Browser::selected(const Screen& s) {
   if (s.query.kind == MediaQuery::kDetails) return &s.item;
   if (s.query.kind != MediaQuery::kHome) return s.at(s.selected);
@@ -276,7 +385,10 @@ Browser::Wish Browser::update(uint32_t hit, uint32_t nav, const OnlineState& net
     return kNothing;
   }
   MediaPage page;
-  while (online->take_page(&page)) receive(&page);
+  bool received = false;
+  while (online->take_page(&page)) receive(&page), received = true;
+  if (received)  // asked before the button was pressed, perhaps
+    for (const MediaQuery& m : marks_) show_mark(m.id, m.mark, m.on);
   // The server is only absent: it, or the network, may come back while nobody touches anything.
   const ApiResult& why = top().result;
   if (!top().failed || why.error != kApiHttp || why.http == kHttpCertificate || why.http == kHttpClock || why.http == kHttpInsecure) {
@@ -297,7 +409,14 @@ Browser::Wish Browser::update(uint32_t hit, uint32_t nav, const OnlineState& net
     pending_search_.clear();
   }
 
-  if (hit | nav) unsupported_ = false;
+  if (hit | nav) {
+    unsupported_ = false;
+    mark_error_ = ApiResult();
+  }
+  if (top().choosing) {
+    update_choices(hit, nav, online);
+    hit = nav = 0;
+  }
   Screen& s = top();
   const MediaQuery::Kind kind = s.query.kind;
   if (kind == MediaQuery::kHome && !s.shelves.empty()) {
@@ -323,6 +442,9 @@ Browser::Wish Browser::update(uint32_t hit, uint32_t nav, const OnlineState& net
   const MediaItem* i = selected(s);
   if (hit & kCircle) pop(online);
   else if ((hit & kTriangle) && (kind == MediaQuery::kHome || kind == MediaQuery::kList)) return kSearch;
+  else if ((hit & kSelect) && sortable(s)) s.choosing = true;
+  else if ((hit & kTriangle) && (kind == MediaQuery::kDetails || kind == MediaQuery::kSeries) && s.loaded) mark(s.item, JellyfinApi::kFavorite, !s.item.favorite);
+  else if ((hit & kSelect) && (kind == MediaQuery::kDetails || kind == MediaQuery::kSeries) && s.loaded && i && i->playable()) mark(*i, JellyfinApi::kWatched, !i->played);
   else if ((hit & kSquare) && s.failed) s.failed = false;  // try again what is missing
   else if ((hit & kSquare) && kind == MediaQuery::kSeries && i) open(*i, online);
   else if ((hit & kSquare) && kind == MediaQuery::kDetails && i->position && i->playable()) {
@@ -339,7 +461,8 @@ Browser::Wish Browser::update(uint32_t hit, uint32_t nav, const OnlineState& net
   }
 
   MediaQuery q;
-  if (asked_.kind == MediaQuery::kNone && net.activity == kActNone && needs(top(), &q) && online->browse(q)) asked_ = q;
+  if (asked_.kind == MediaQuery::kNone && net.activity == kActNone && !marks_.empty() && online->browse(marks_[0])) asked_ = marks_[0];
+  if (asked_.kind == MediaQuery::kNone && net.activity == kActNone && marks_.empty() && needs(top(), &q) && online->browse(q)) asked_ = q;
   return kNothing;
 }
 
@@ -379,6 +502,7 @@ std::string Browser::shelf_title(const Shelf& s) const {
   switch (s.kind) {
     case MediaList::kResume: return t(kStrShelfResume);
     case MediaList::kNextUp: return t(kStrShelfNextUp);
+    case MediaList::kFavorites: return t(kStrShelfFavorites);
     case MediaList::kLatest: return std::string(t(kStrShelfLatest)) + kDot + s.library;
     default: return t(kStrShelfLibraries);
   }
@@ -396,6 +520,12 @@ void Browser::draw_name(DrawList* l, const std::string& s, float x, float y, flo
   }
 }
 
+void Browser::draw_favorite(DrawList* l, const MediaItem& i, float x, float y) {
+  if (!i.favorite) return;
+  l->disc(x + 18, y + 18, 13, rgb(0x0B0A14, 0.8f));
+  draw_heart(l, x + 18, y + 18, 8, rgb(0xFF5C8A));
+}
+
 void Browser::draw_marks(DrawList* l, const MediaItem& i, float x, float y, float w, float h) {
   if (i.unplayed && (i.type == kMediaSeries || i.type == kMediaSeason)) {
     const std::string n = format("%d", i.unplayed);
@@ -406,6 +536,7 @@ void Browser::draw_marks(DrawList* l, const MediaItem& i, float x, float y, floa
     l->disc(x + w - 16, y + 16, 11, rgb(0x0B0A14, 0.8f));
     l->disc(x + w - 16, y + 16, 7, kGood);
   }
+  draw_favorite(l, i, x, y);
   if (i.position && i.seconds) {
     const float room = w - 16, done = std::min(1.0f, float(i.position) / i.seconds);
     l->rect(x + 8, y + h - 12, room, 5, rgb(0x0B0A14, 0.8f));
@@ -472,6 +603,7 @@ void Browser::draw_backdrop(DrawList* l, const MediaItem& i, float width, float 
 void Browser::draw_error(DrawList* l) {
   std::string s = c_->error;
   if (s.empty() && unsupported_) s = t(kStrUnsupported);
+  if (s.empty() && !mark_error_.ok()) s = c_->error_text(c_->lang, mark_error_);
   if (s.empty() && top().failed) s = c_->error_text(c_->lang, top().result);
   if (s.empty()) return;
   s = l->fit(kFontBody, s, 900);
@@ -535,11 +667,43 @@ void Browser::draw_home(DrawList* l) {
   draw_hints(l, hints, 4);
 }
 
+std::string Browser::choices_text(const Screen& s) const {
+  const MediaList& m = s.query.list;
+  std::string out;
+  const auto add = [&](const std::string& part) { out += (out.empty() ? "" : kDot) + part; };
+  if (m.sort != MediaList::kByName) add(t(kSortNames[m.sort]));
+  if (m.unwatched) add(t(kStrShowUnwatched));
+  if (m.favorites) add(t(kStrShowFavorites));
+  for (const MediaItem& g : s.genres)
+    if (g.id == m.genre) add(g.name);
+  return out;
+}
+
+void Browser::draw_choices(DrawList* l) {
+  const Screen& s = top();
+  const MediaList& m = s.query.list;
+  std::vector<PanelRow> rows;
+  for (const Choice& c : choices(s)) {
+    PanelRow r = {t(c.text), c.kind == Choice::kTitle, false};
+    if (c.kind == Choice::kSort) r.chosen = c.value == m.sort;
+    if (c.kind == Choice::kUnwatched) r.chosen = m.unwatched;
+    if (c.kind == Choice::kFavorites) r.chosen = m.favorites;
+    if (c.kind == Choice::kGenre) {
+      r.chosen = c.value < 0 ? m.genre.empty() : s.genres[c.value].id == m.genre;
+      if (c.value >= 0) r.text = s.genres[c.value].name;
+    }
+    rows.push_back(r);
+  }
+  const Hint hints[] = {{t(kStrBtnCross), t(kStrHintChoose), true}, {t(kStrBtnCircle), t(kStrHintClose), true}};
+  draw_panel(l, rows, s.choice, hints, 2);
+}
+
 void Browser::draw_grid(DrawList* l) {
   Screen& s = top();
   const bool search = s.query.list.kind == MediaList::kSearch;
   const std::string title = search ? std::string(t(kStrSearchFor)) + " " + s.title : s.title;
-  l->text(kFontTitle, kMarginX, 36, l->fit(kFontTitle, title, 860), kText);
+  const float tw = l->text(kFontTitle, kMarginX, 36, l->fit(kFontTitle, title, 860), kText);
+  l->text(kFontSmall, kMarginX + tw + 24, 48, l->fit(kFontSmall, choices_text(s), std::max(0.0f, 940 - tw)), kViolet);
   const MediaItem* i = selected(s);
   if (s.total > 0) l->text(kFontBody, kLayoutW - kMarginX, 40, format("%d / %d", s.selected + 1, s.total), kMuted, kAlignRight);
   if (i) {
@@ -578,8 +742,10 @@ void Browser::draw_grid(DrawList* l) {
                         {t(kStrBtnCircle), t(kStrHintBack), true},
                         {t(kStrBtnTriangle), t(kStrHintSearch), c_->can_type},
                         {t(kStrBtnSquare), t(s.failed ? kStrHintRetry : kStrHintRefresh), true},
+                        {"SELECT", t(kStrHintSort), sortable(s)},
                         {"L1 / R1", t(kStrHintPage), s.total > 3 * kColumns}};
-  draw_hints(l, hints, 5);
+  if (s.choosing) draw_choices(l);
+  else draw_hints(l, hints, 6);
 }
 
 void Browser::draw_series(DrawList* l) {
@@ -589,6 +755,7 @@ void Browser::draw_series(DrawList* l) {
   const uint8_t* poster = c_->images->get(s.item.poster.as(kImageLarge));
   l->round_rect(kMarginX, py, pw, ph, 10, kEmpty);
   if (poster) l->image(poster, ImageLoader::kSizes[kImageLarge].width, ImageLoader::kSizes[kImageLarge].height, kMarginX, py, pw, ph);
+  draw_favorite(l, s.item, kMarginX, py);
   float y = py + ph + 10;
   std::string detail = detail_of(s.item);
   if (!detail.empty()) l->text(kFontSmall, kMarginX, y, l->fit(kFontSmall, detail, pw), kText);
@@ -655,8 +822,10 @@ void Browser::draw_series(DrawList* l) {
   const Hint hints[] = {{t(kStrBtnCross), t(any && s.at(s.selected) && s.at(s.selected)->position ? kStrHintResume : kStrHintPlay), any && c_->can_play},
                         {t(kStrBtnSquare), t(s.failed ? kStrHintRetry : kStrHintDetails), any || s.failed},
                         {t(kStrBtnCircle), t(kStrHintBack), true},
+                        {t(kStrBtnTriangle), t(kStrHintFavorite), s.loaded},
+                        {"SELECT", t(any && s.at(s.selected) && s.at(s.selected)->played ? kStrHintUnwatched : kStrWatched), any},
                         {"L1 / R1", t(kStrHintSeason), s.seasons.size() > 1}};
-  draw_hints(l, hints, 4);
+  draw_hints(l, hints, 6);
 }
 
 void Browser::draw_details(DrawList* l) {
@@ -713,8 +882,10 @@ void Browser::draw_details(DrawList* l) {
   const Hint hints[] = {{t(kStrBtnCross), t(i.position ? kStrHintResume : kStrHintPlay), c_->can_play},
                         {t(kStrBtnSquare), t(kStrPlayFromStart), c_->can_play && i.position && !s.failed},
                         {t(kStrBtnCircle), t(kStrHintBack), true},
+                        {t(kStrBtnTriangle), t(kStrHintFavorite), s.loaded},
+                        {"SELECT", t(i.played ? kStrHintUnwatched : kStrWatched), s.loaded},
                         {t(kStrBtnSquare), t(kStrHintRetry), s.failed}};
-  draw_hints(l, hints, 4);
+  draw_hints(l, hints, 6);
 }
 
 void Browser::draw(DrawList* l, const Context& c) {

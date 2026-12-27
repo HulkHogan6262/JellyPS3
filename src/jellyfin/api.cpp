@@ -251,6 +251,7 @@ bool read_item(const cJSON* i, MediaItem* m) {
   if (const cJSON* u = child(i, "UserData")) {
     m->position = uint32_t(Json::number(u, "PlaybackPositionTicks") / 1e7);
     m->played = cJSON_IsTrue(child(u, "Played"));
+    m->favorite = cJSON_IsTrue(child(u, "IsFavorite"));
     m->unplayed = int(Json::number(u, "UnplayedItemCount"));
   }
   const std::string own = Json::text(child(i, "ImageTags"), "Primary"), of_series = Json::text(i, "SeriesPrimaryImageTag");
@@ -270,7 +271,27 @@ bool read_item(const cJSON* i, MediaItem* m) {
   return true;
 }
 
+// "Trickplay": {file: {width: {...}}}. The smallest width is enough beside the bar.
+void read_thumbnails(const cJSON* i, Thumbnails* out) {
+  const cJSON* file = child(child(i, "Trickplay"), Json::text(i, "Id").c_str());
+  for (const cJSON* w = file ? file->child : nullptr; w; w = w->next) {
+    const double width = Json::number(w, "Width"), height = Json::number(w, "Height"), columns = Json::number(w, "TileWidth"),
+                 rows = Json::number(w, "TileHeight"), count = Json::number(w, "ThumbnailCount"), interval = Json::number(w, "Interval");
+    // A sheet must fit in a texture. Written so that a value that is not a number is refused too.
+    if (!(width >= 32 && height >= 32 && columns >= 1 && rows >= 1 && width * columns <= 4096 && height * rows <= 4096)) continue;
+    if (!(count >= 1 && count <= 1e6 && interval >= 100 && interval <= 1e7)) continue;
+    if (out->valid() && out->width <= width) continue;
+    out->width = int(width);
+    out->height = int(height);
+    out->columns = int(columns);
+    out->rows = int(rows);
+    out->count = int(count);
+    out->interval = uint32_t(interval);
+  }
+}
+
 void read_details(const cJSON* i, MediaItem* m) {
+  read_thumbnails(i, &m->thumbnails);
   const double rating = Json::number(i, "CommunityRating");
   if (rating > 0) m->rating = format("%.1f", rating);
   m->age = Json::text(i, "OfficialRating");
@@ -340,7 +361,7 @@ ApiResult JellyfinApi::items(const Session& session, const MediaList& l, std::ve
   ApiResult result;
   const bool needs_id = l.kind == MediaList::kLatest || l.kind >= MediaList::kLibrary;
   if (session.server != server_ || (needs_id && l.kind != MediaList::kSearch && !plain_token(l.id)) ||
-      (l.kind == MediaList::kEpisodes && !plain_token(l.extra))) {
+      (l.kind == MediaList::kEpisodes && !plain_token(l.extra)) || (!l.genre.empty() && !plain_token(l.genre))) {
     result.error = kApiSession;
     return result;
   }
@@ -351,16 +372,31 @@ ApiResult JellyfinApi::items(const Session& session, const MediaList& l, std::ve
     case MediaList::kResume: path = "/UserItems/Resume?mediaTypes=Video" + page; break;
     case MediaList::kNextUp: path = "/Shows/NextUp?enableResumable=false" + page; break;
     case MediaList::kLatest: path = "/Items/Latest?parentId=" + l.id + format("&limit=%d", l.limit); break;
+    case MediaList::kFavorites:
+      path = "/Items?recursive=true&filters=IsFavorite&includeItemTypes=Movie,Series,Episode,Video,BoxSet&sortBy=SortName" + page;
+      break;
+    case MediaList::kGenres:
+      path = "/Genres?parentId=" + l.id + "&sortBy=SortName" + page;
+      if (l.extra == "movies") path += "&includeItemTypes=Movie";
+      if (l.extra == "tvshows") path += "&includeItemTypes=Series";
+      break;
     case MediaList::kSearch:
       path = "/Items?recursive=true&includeItemTypes=Movie,Series,Episode,Video&searchTerm=" + escape(l.extra) + page;
       break;
     case MediaList::kSeasons: path = "/Shows/" + l.id + "/Seasons?isMissing=false"; break;
     case MediaList::kEpisodes: path = "/Shows/" + l.id + "/Episodes?isMissing=false&fields=Overview&seasonId=" + l.extra + page; break;
-    case MediaList::kLibrary:
-      path = "/Items?parentId=" + l.id + "&sortBy=" + (l.extra == "folder" ? "" : "IsFolder,") + "SortName" + page;
+    case MediaList::kLibrary: {
+      static const char* const keys[] = {"SortName", "DateCreated,SortName", "CommunityRating,SortName", "PremiereDate,ProductionYear,SortName", "Random"};
+      static const char* const orders[] = {"Ascending", "Descending,Ascending", "Descending,Ascending", "Descending,Descending,Ascending", "Ascending"};
+      const bool folders = l.extra != "folder";  // first, except inside one of them
+      path = "/Items?parentId=" + l.id + "&sortBy=" + (folders ? "IsFolder," : "") + keys[l.sort] + "&sortOrder=" +
+             (folders ? "Ascending," : "") + orders[l.sort] + page;
+      if (l.unwatched || l.favorites) path += std::string("&filters=") + (l.unwatched ? "IsUnplayed" : "") + (l.unwatched && l.favorites ? "," : "") + (l.favorites ? "IsFavorite" : "");
+      if (!l.genre.empty()) path += "&genreIds=" + l.genre;
       if (l.extra == "movies") path += "&recursive=true&includeItemTypes=Movie";
       if (l.extra == "tvshows") path += "&recursive=true&includeItemTypes=Series";
       break;
+    }
   }
   path += "&userId=" + session.user_id + "&enableImageTypes=Primary,Backdrop,Thumb&imageTypeLimit=1";
   const size_t mark = path.find("?&");
@@ -390,6 +426,19 @@ ApiResult JellyfinApi::details(const Session& session, const std::string& id, Me
   if (read_item(j.root(), out)) read_details(j.root(), out);
   else result.error = kApiServer;
   return result;
+}
+
+ApiResult JellyfinApi::mark(const Session& session, const std::string& id, Mark what, bool on) {
+  ApiResult result;
+  if (session.server != server_ || !plain_token(id)) {
+    result.error = kApiSession;
+    return result;
+  }
+  HttpRequest q = request((what == kFavorite ? "/UserFavoriteItems/" : "/UserPlayedItems/") + id + "?userId=" + session.user_id, session.token);
+  q.method = on ? "POST" : "DELETE";
+  if (on) q.content_type = "application/json";
+  HttpResponse r;
+  return send(q, &r);
 }
 
 ApiResult JellyfinApi::image(const Session& session, const ImageRef& image, int width, int height, std::string* out) {
@@ -457,6 +506,15 @@ HttpRequest JellyfinApi::subtitles(const Session& session, const std::string& it
   q.cancel = nullptr;
   q.max_response = 4 * 1024 * 1024;
   q.timeout_ms = 10 * 60 * 1000;
+  return q;
+}
+
+HttpRequest JellyfinApi::thumbnails(const Session& session, const std::string& item, int width, int sheet) const {
+  const bool ok = session.server == server_ && plain_token(item) && width > 0 && sheet >= 0;
+  HttpRequest q = request("/Videos/" + item + format("/Trickplay/%d/%d.jpg", width, sheet), ok ? session.token : "");
+  if (!ok) q.url.clear();
+  q.cancel = nullptr;
+  q.max_response = 6 * 1024 * 1024;
   return q;
 }
 

@@ -33,11 +33,20 @@ devices of your server.
 | Cross | Open, play, resume | Pause, or start the next episode when offered |
 | Circle | Back | Stop, or refuse the next episode |
 | Square | Refresh; on a film's page, play from the start | Skip the intro or the credits, when offered |
-| Triangle | Search | Languages, subtitles, quality, automatic skipping |
+| Triangle | Search; on a page, add to the favourites or remove | Languages, subtitles, quality, automatic skipping |
 | Arrows | Move | 10 seconds back or forward |
 | L1 / R1 | | 1 minute back or forward |
 | L2 / R2 | | 5 minutes back or forward |
+| SELECT | In a library, sort and choose what is shown; on a page, watched or not | |
 | START | Settings | |
+
+"At random" draws a hundred films; Square draws again. A library stays sorted until JellyPS3 is left.
+
+## Small pictures while seeking
+
+They come from the server, which must have made them: in the dashboard, the library's settings, "Trickplay", then the
+task "Generate Trickplay Images". With them, the place chosen is shown above the bar. They appear up to half a minute after the
+start of the film, and take a few seconds again after a move to another part of it.
 
 ## From another device
 
@@ -60,7 +69,7 @@ A conversion needs a server fast enough, and the right to do it for the account.
 
 ## Known limits
 
-- Never tried on a console: CFW, Wi-Fi, picture subtitles, H.264 known to be above 10 Mbit/s, several hours in a row.
+- Never tried on a console: small pictures while seeking, CFW, Wi-Fi, picture subtitles, H.264 known to be above 10 Mbit/s, several hours in a row.
   They work in the RPCS3 emulator or in tests, which is not proof.
 - Sound is stereo. 5.1 is mixed down.
 - Films and series only: no music, photos, live television or books.

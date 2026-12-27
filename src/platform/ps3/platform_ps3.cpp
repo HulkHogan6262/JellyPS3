@@ -198,12 +198,12 @@ void entry(void* p) {
 }
 }  // namespace
 
-bool Thread::start(const char* name, void (*fn)(void*), void* arg, size_t stack_size) {
+bool Thread::start(const char* name, void (*fn)(void*), void* arg, size_t stack_size, bool background) {
   Start* s = new Start;
   s->fn = fn;
   s->arg = arg;
   // Lower priority (higher number) than the main thread, which runs at 1001.
-  if (sysThreadCreate(&s->id, entry, s, 1500, stack_size, THREAD_JOINABLE,
+  if (sysThreadCreate(&s->id, entry, s, background ? 2000 : 1500, stack_size, THREAD_JOINABLE,
                       const_cast<char*>(name)) != 0) {
     delete s;
     return false;

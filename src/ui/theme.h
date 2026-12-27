@@ -1,5 +1,8 @@
 // Colours and measures shared by every screen.
 #pragma once
+#include <string>
+#include <vector>
+
 #include "renderer/draw_list.h"
 
 const float kMarginX = 72, kMarginY = 44;  // inside the 5% TV safe area
@@ -15,5 +18,12 @@ struct Hint {
   const char* what;
   bool shown;
 };
+// A list on the right of the screen, over what is there: titles, and choices below them.
+struct PanelRow {
+  std::string text;
+  bool title, chosen;
+};
+void draw_panel(DrawList* l, const std::vector<PanelRow>& rows, int selected, const Hint* hints, int count);
+void draw_heart(DrawList* l, float cx, float cy, float size, Color c);
 void draw_background(DrawList* l);
 void draw_hints(DrawList* l, const Hint* hints, int count);
